@@ -65,4 +65,4 @@ function own(kind, ctx) {
 const PLACES = [...new Set([...OWN.messages, ...OWN.music, ...OWN.mail, ...Object.keys(LOOK).filter((k) => k !== 'google'), 'settings', 'file explorer'])];
 function inFront(ctx) { const f = { title: ctx.title, exe: ctx.exe }; if (!f.title && !f.exe) return null; const k = PLACES.find((n) => isIn(f, { key: n })); return k ? { ...(named(k, ctx) || { kind: 'app', key: k, name: title(k) }), front: true } : null; }
 const NOLOOK = /^(?:notepad\+*|notepad plus plus|paint|calculator|word|excel|powerpoint|snipping tool|clock|camera|terminal|windows terminal|command prompt|windows powershell|task manager|wordpad)$/;
-module.exports = { NOLOOK, plain, scoreName, resolvePlace, named, isIn, own, inFront, heard, BROWSER };
+module.exports = { NOLOOK, plain, base, scoreName, resolvePlace, named, isIn, own, inFront, heard, BROWSER };

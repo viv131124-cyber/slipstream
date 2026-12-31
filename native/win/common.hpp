@@ -89,3 +89,4 @@ inline bool isOwn(HWND h) { if (!h) return false; HWND r = GetAncestor(h, GA_ROO
 
 // Sleeps in small slices so "stop" is felt at once. Returns false when cancelled.
 inline bool waitOrCancel(double ms) { double end = nowMs() + ms; while (nowMs() < end) { if (stopped()) return false; waitMs(std::min(4.0, end - nowMs())); } return !stopped(); }
+inline std::string exeOf(DWORD pid) { std::string s; HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); if (p) { wchar_t b[MAX_PATH]; DWORD n = MAX_PATH; if (QueryFullProcessImageNameW(p, 0, b, &n)) { std::wstring w(b, n); auto k = w.find_last_of(L"\\"); s = u8(w.substr(k == std::wstring::npos ? 0 : k + 1).c_str()); } CloseHandle(p); } return s; }

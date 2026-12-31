@@ -59,7 +59,7 @@ class Voice {
   }
   // "type ..." is written while it is being spoken: words count as settled once two readings agree and newer words follow them.
   dictate(s, e, before, closing) {
-    const now = tidy(s.text), was = before && before.op === 'type' ? tidy(before.text) : ''; if (this.typed === null) { if (!now || (!was && !e.end)) return; this.typed = ''; this.h.typeStart(); }
+    const now = tidy(s.text), was = before && before.op === 'type' ? tidy(before.text) : ''; if (this.typed === null) { if (!now || (!was && !e.end)) return; this.typed = ''; this.h.typeStart(s); }
     let stable = ''; if (e.end || closing || e.quiet > 180) stable = now; else { const a = now.split(/(?<=\s)/), b = was.split(/(?<=\s)/); let k = 0; while (k < a.length - 1 && k < b.length && a[k] === b[k]) k++; stable = a.slice(0, k).join('').replace(OPEN, ''); }
     this.write(stable, e.end || closing || e.quiet > 180); if (e.end) this.endType();
   }

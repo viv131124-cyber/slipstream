@@ -41,7 +41,6 @@ inline std::string searchFiles(const std::string& q) {
 }
 
 struct Win { HWND h; std::string title, cls, exe; RECT r; bool min, max; DWORD pid; };
-inline std::string exeOf(DWORD pid) { std::string s; HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); if (p) { wchar_t b[MAX_PATH]; DWORD n = MAX_PATH; if (QueryFullProcessImageNameW(p, 0, b, &n)) { std::wstring w(b, n); auto k = w.find_last_of(L"\\"); s = u8(w.substr(k == std::wstring::npos ? 0 : k + 1).c_str()); } CloseHandle(p); } return s; }
 // A program that runs as administrator does not even let a normal one ask: being refused is the answer.
 inline bool isElevated(DWORD pid) { bool e = false; HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), t = nullptr; if (p) { if (OpenProcessToken(p, TOKEN_QUERY, &t)) { TOKEN_ELEVATION x{}; DWORD n = 0; if (GetTokenInformation(t, TokenElevation, &x, sizeof x, &n)) e = x.TokenIsElevated != 0; CloseHandle(t); } else e = GetLastError() == ERROR_ACCESS_DENIED; CloseHandle(p); } return e; }
 inline RECT frameOf(HWND h) { RECT r{}; if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)) || r.right <= r.left) GetWindowRect(h, &r); return r; }
@@ -83,7 +82,7 @@ inline void keysToFront() { HWND f = GetForegroundWindow(); if (f && !isOwn(f) &
 struct Follow {
   std::shared_ptr<std::set<HWND>> had = std::make_shared<std::set<HWND>>(); HWND from = nullptr;
   void before() { closeStart(); for (auto& w : listWindows()) had->insert(w.h); from = GetForegroundWindow(); }
-  void after() { std::thread([had = had, from = from, ep = t_epoch] { t_epoch = ep; HWND n = nullptr; double t0 = nowMs(), seen = 0; while (nowMs() - t0 < 6000 && !stopped()) { HWND f = GetForegroundWindow(); if (!n) { struct S { std::set<HWND>* had; HWND r; } s{had.get(), nullptr}; EnumWindows([](HWND w, LPARAM lp) -> BOOL { auto* s = (S*)lp; if (!s->had->count(w) && isAppWindow(w) && !IsIconic(w)) { s->r = w; return FALSE; } return TRUE; }, (LPARAM)&s); if (s.r) { n = s.r; seen = nowMs(); } } if (n) { if (f == n || !IsWindow(n)) return; if (f && f != from && !isOwn(f) && !isNobody(f)) return; if (nowMs() - seen > 90) { toFront(n); return; } } Sleep(12); } }).detach(); }
+  void after() { std::thread([had = had, from = from, ep = t_epoch] { t_epoch = ep; HWND n = nullptr; double t0 = nowMs(), seen = 0; while (nowMs() - t0 < 15000 && !stopped()) { HWND f = GetForegroundWindow(); if (!n) { struct S { std::set<HWND>* had; HWND r; } s{had.get(), nullptr}; EnumWindows([](HWND w, LPARAM lp) -> BOOL { auto* s = (S*)lp; if (!s->had->count(w) && isAppWindow(w) && !IsIconic(w)) { s->r = w; return FALSE; } return TRUE; }, (LPARAM)&s); if (s.r) { n = s.r; seen = nowMs(); } } if (n) { if (f == n || !IsWindow(n)) return; if (f && f != from && !isOwn(f) && !isNobody(f)) return; if (nowMs() - seen > 90) { toFront(n); return; } } Sleep(12); } }).detach(); }
 };
 inline std::string windowDo(HWND h, const std::string& what, const RECT& work) {
   if (!IsWindow(h)) return "no such window";

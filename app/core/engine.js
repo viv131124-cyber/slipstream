@@ -9,7 +9,7 @@ const POINT = /^\W*(?:(?:please|now|and|then|can you|could you)\s+)*(?:(?:double
 class Engine extends EventEmitter {
   constructor({ hands, brain, ui, settings = {}, log = () => {}, listen = {} }) {
     super(); Object.assign(this, { hands, brain, ui, settings, log, listen }); this.on_ = false; this.mode = null; this.cand = null; this.gen = 0; this.run = null; this.did = []; this.fast = Promise.resolve(); this.asking = null; this.lastSaid = ''; this.title = ''; this.turns = 0; this.times = []; this.taskT = 0; this.lastStep = 'none'; this.pendingFix = ''; this.noes = [];
-    this.voice = new Voice({ ctx: () => this.ctx(), now: () => performance.now(), fire: (s, m) => this.fire(s, m), think: (t, o) => this.think(t, o), release: (t) => this.release(t), drop: () => this.drop(), consume: (t) => this.listen.consume && this.listen.consume(t), heard: (t, f) => this.ui('heard', { text: t, final: f }), typeStart: () => { this.label('Typing'); this.acting(true); }, typeMore: (t) => this.quick(() => this.hands.do({ op: 'type', text: this.line(t) })), typeFix: (n, t) => this.quick(async () => { for (; n > 0; n -= 100) await this.hands.do({ op: 'keys', combo: 'backspace', repeat: Math.min(100, n) }); if (t) await this.hands.do({ op: 'type', text: this.line(t) }); }), typeEnd: () => this.quick(async () => { this.did.push('typed what they dictated'); this.rest(); }) });
+    this.voice = new Voice({ ctx: () => this.ctx(), now: () => performance.now(), fire: (s, m) => this.fire(s, m), think: (t, o) => this.think(t, o), release: (t) => this.release(t), drop: () => this.drop(), consume: (t) => this.listen.consume && this.listen.consume(t), heard: (t, f) => this.ui('heard', { text: t, final: f }), typeStart: (s) => { this.unseen = !!(s && s.unseen); this.label('Typing'); this.acting(true); }, typeMore: (t) => { const unseen = this.unseen; return this.quick(() => this.hands.do({ op: 'type', text: this.line(t), unseen })); }, typeFix: (n, t) => this.quick(async () => { for (; n > 0; n -= 100) await this.hands.do({ op: 'keys', combo: 'backspace', repeat: Math.min(100, n) }); if (t) await this.hands.do({ op: 'type', text: this.line(t) }); }), typeEnd: () => this.quick(async () => { this.did.push('typed what they dictated'); this.rest(); }) });
     const l = hands.link; l.on('user', () => this.takeover()); l.on('esc', (e) => { if (this.asking) return this.answer(false); if (e.twice && this.on_) this.stopTask('esc') || this.end(); }); l.on('tab', () => this.answer(true)); l.on('hit', (e) => { const v = this.hands.view; if (v) this.ui('cursor', { x: v.ox + e.x, y: v.oy + e.y, ms: 0, click: true, raw: true }); });
     hands.onCursor = (c) => this.ui('cursor', c);
   }
@@ -63,7 +63,7 @@ class Engine extends EventEmitter {
     clearTimeout(this.typeT); this.typingNow = false; const t = text.trim(), n = this.sent = (this.sent || 0) + 1; if (!t) return this.resume(); let p = parse(t, this.ctx());
     if (p.rest && POINT.test(p.rest) && this.hands.coming()) { await this.hands.list().catch(() => {}); if (!this.on_ || n !== this.sent) return; p = parse(t, this.ctx()); }  /* "click Compose", typed before the list of what is on the screen has come: a moment of waiting is faster than asking the AI where it is */
     if (this.asking && p.steps[0] && p.steps[0].op === 'answer') return this.answer(p.steps[0].yes);
-    for (const s of p.steps) { if (s.op === 'type') { this.quick(() => this.hands.do({ op: 'type', text: s.text })); this.did.push('typed the text'); continue; } this.fire(s, { text: t }); } if (p.rest) { if (!(this.cand && norm(this.cand.text) === norm(t))) this.think(t); this.release(t); } else { this.drop(); this.resume(); } }
+    for (const s of p.steps) { if (s.op === 'type') { this.quick(async () => { await this.hands.do({ op: 'type', text: s.text, unseen: s.unseen }); this.did.push('typed the text'); }); continue; } this.fire(s, { text: t }); } if (p.rest) { if (!(this.cand && norm(this.cand.text) === norm(t))) this.think(t); this.release(t); } else { this.drop(); this.resume(); } }
 
   // --- the AI
   // Starts a request, possibly before the person has finished. Nothing is carried out until release().
@@ -92,7 +92,7 @@ class Engine extends EventEmitter {
     });
     ask.on('end', (x) => add(() => {}) || r.chain.then(() => (r.dead ? null : this.after(r, x)))); ask.on('fail', (x) => { if (!r.dead) { this.kill(r); this.fail(x); } }); ask.release();
   }
-  async flush(r, ty) { if (!(await this.clear_(r))) return; ty.queued = false; if (!ty.buf) return; const t = ty.buf; ty.buf = ''; this.mark(); await this.touch(r, { op: 'type', text: t }); }
+  async flush(r, ty) { if (!(await this.clear_(r))) return; ty.queued = false; if (!ty.buf) return; const t = ty.buf; ty.buf = ''; this.mark(); const l = this.hands.launched; await this.touch(r, { op: 'type', text: t, unseen: !!l && l.t > r.view.t }); }
   async touch(r, a, v) { r.acting = true; try { return await this.hands.do(a, v); } finally { r.acting = false; } }
   mark() { if (this.taskT && !this.firstT) { this.firstT = performance.now(); this.times.push({ kind: 'ai-first', ms: this.firstT - this.taskT, what: this.lastSaid }); this.emit('first', { ms: this.firstT - this.taskT }); } }
 

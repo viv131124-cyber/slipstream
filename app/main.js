@@ -64,7 +64,7 @@ function focusBar(on) { if (!overlay || overlay.isDestroyed() || on === focusedB
 async function takeBar() { if (!BOX && link && helperUp) await link.request({ op: 'front' }, 400).catch(() => {}); if (engine && engine.on_ && engine.mode === 'text') focusBar(true); }  // the helper notes who had it before
 async function giveBack() { if (!focusedBar) return; focusBar(false); if (BOX) return; await link.request({ op: 'busy', on: true }).catch(() => {}); const r = await link.request({ op: 'win', what: 'focus' }).catch(() => null); if (!r || !r.ok) log('the window behind did not come back to the front:', r && r.err); }
 // The same after a quick command, but only once an app that it opened is there: a new window would take the keyboard away again.
-let backN = 0; function backToBar() { if (engine.mode !== 'text') return; const n = ++backN, p = hands.pending && { ...hands.pending }; setTimeout(async () => { if (p) { await hands.there(p, 4000).catch(() => {}); await sleep(250); } if (n === backN && engine.on_ && !engine.left && !engine.cand) refocus(); }, 160); }
+let backN = 0; function backToBar() { if (engine.mode !== 'text') return; const n = ++backN, p = hands.pending; setTimeout(async () => { if (p) { await hands.arrived(4000); await sleep(250); } if (n === backN && engine.on_ && !engine.left && !engine.cand) refocus(); }, 160); }
 async function refocus() { if (!engine || engine.mode !== 'text' || !store.s.keepFocus || focusedBar) return; if (!BOX) { const r = await link.request({ op: 'ping' }).catch(() => null); if (!r || !r.ok || r.user < performance.now() - submitT) return; } if (engine.on_ && !engine.run) focusBar(true); }  // only when the person has not gone on to do something else
 
 ipcMain.on('page', async (e, t, d) => {

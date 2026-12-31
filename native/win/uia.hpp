@@ -111,6 +111,12 @@ struct Focus {
     GUITHREADINFO g{}; g.cbSize = sizeof g; if (GetGUIThreadInfo(GetWindowThreadProcessId(GetForegroundWindow(), nullptr), &g) && g.hwndFocus) { wchar_t c[32] = L""; GetClassNameW(g.hwndFocus, c, 32); if (!_wcsicmp(c, L"Edit")) return (GetWindowLongW(g.hwndFocus, GWL_STYLE) & ES_PASSWORD) != 0; }  // classic boxes can be asked directly
     for (int k = 0; a && k < 2; k++) { Com<IUIAutomationElement> f; if (FAILED(a->GetFocusedElement(f.out())) || !f) continue; BOOL pw = FALSE; if (SUCCEEDED(f->get_CurrentIsPassword(&pw))) return pw; } return false;
   }
+  // The last `n` characters before the cursor, to see whether what was typed has arrived as it should. Nothing from a password box.
+  bool before(int n, std::string& out) {
+    Com<IUIAutomationElement> f; if (!a || FAILED(a->GetFocusedElement(f.out())) || !f) return false; BOOL pw = FALSE; f->get_CurrentIsPassword(&pw); if (pw) return false; auto take = [&](BSTR b) { out = u8(b, (int)SysStringLen(b)); SysFreeString(b); return true; }; BSTR b = nullptr;
+    Com<IUIAutomationTextPattern> tp; if (SUCCEEDED(f->GetCurrentPatternAs(UIA_TextPatternId, __uuidof(IUIAutomationTextPattern), (void**)tp.out())) && tp) { Com<IUIAutomationTextRangeArray> ra; Com<IUIAutomationTextRange> r; int k = 0, m = 0; if (SUCCEEDED(tp->GetSelection(ra.out())) && ra && SUCCEEDED(ra->get_Length(&k)) && k > 0 && SUCCEEDED(ra->GetElement(0, r.out())) && r && SUCCEEDED(r->MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -n, &m)) && SUCCEEDED(r->GetText(n * 2 + 8, &b)) && b) return take(b); }
+    CONTROLTYPEID t = 0; f->get_CurrentControlType(&t); if (t != UIA_EditControlTypeId && t != UIA_ComboBoxControlTypeId && t != UIA_DocumentControlTypeId) return false;  /* the day in a date, for example, is only a part of what was typed */ Com<IUIAutomationValuePattern> vp; if (SUCCEEDED(f->GetCurrentPatternAs(UIA_ValuePatternId, __uuidof(IUIAutomationValuePattern), (void**)vp.out())) && vp && SUCCEEDED(vp->get_CurrentValue(&b)) && b) return take(b); return false;
+  }
   // Is the keyboard in something that takes text? Classic boxes, and everything that says it holds text.
   bool writable() {
     HWND fg = GetForegroundWindow(); if (!fg || isOwn(fg)) return false; GUITHREADINFO g{}; g.cbSize = sizeof g; if (GetGUIThreadInfo(GetWindowThreadProcessId(fg, nullptr), &g) && g.hwndFocus) { wchar_t c[64] = L""; GetClassNameW(g.hwndFocus, c, 64); if (!_wcsicmp(c, L"Edit") || !_wcsnicmp(c, L"RichEdit", 8)) return true; }

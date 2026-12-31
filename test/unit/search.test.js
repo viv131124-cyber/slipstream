@@ -204,3 +204,17 @@ T('their own work is looked for on this PC, and the words on a page on that page
   ['look through this document for the total', 'find in this page: total'],
   ['search for homework help', 'open https://www.google.com/search?q=homework%20help'],
 ]);
+
+// What was used a moment ago is meant only for things that can be there: right after the browser, "my messages" are still not in the browser.
+for (const ai of [false, true]) for (const [last, l] of Object.entries({
+  'opera gx': [['search for my messages', 'find in WhatsApp:'], ['search for some messages', 'find in WhatsApp:'], ['search for my messages from Andrew', 'find in WhatsApp: Andrew'], ['search for a file called homework', 'find in your files: homework'], ['find my music', 'find in Spotify:'], ['search for cat videos', 'find in Opera GX Browser: cat videos']],
+  whatsapp: [['search for a file called homework', 'find in your files: homework'], ['search for my homework', 'find in your files: homework'], ['search for my messages', 'find in WhatsApp:'], ['search for Andrew', 'find in WhatsApp: Andrew']],
+  spotify: [['search for my messages from mum', 'find in WhatsApp: mum'], ['find my music', 'find in Spotify:']],
+  'my files': [['search for my messages', 'find in WhatsApp:'], ['search for Andrew', 'find in your files: Andrew']],
+})) T(`right after using ${last}${ai ? ', with the AI' : ''}`, { ai, last: { ...named(last, { apps }), age: 1500 } }, l);
+// "My email" is whatever they really use: Outlook comes with Windows, so having it says nothing.
+test('"my email" means the mail that is open', () => {
+  const have = ['WhatsApp', 'Opera GX Browser', 'Outlook', 'Spotify', 'File Explorer'].map((n) => ({ n, a: n })), say = ['search my email for the bank', 'search for the bank in my email', 'in my email search for the bank', 'look in my mail for the bank', 'search my inbox for the bank'];
+  const open = (title, exe) => ({ apps: have, windows: [{ title, exe, hwnd: 5 }] });
+  for (const t of say) { assert.match(run(t, open('Inbox (3) - someone@example.com - Gmail - Opera', 'opera.exe')), /mail\.google\.com.*bank/, t); assert.equal(run(t, open('Mail - Someone - Outlook', 'olk.exe')), 'find in Outlook: bank', t); assert.equal(run(t, { apps: have }), 'ask which app', t); assert.equal(run(t, { apps: have, ai: true }).replace(/^.* \| /, ''), 'AI', t); assert.equal(run(t, { apps: [...have, { n: 'Thunderbird', a: 'tb' }] }), 'find in Thunderbird: bank', t); }
+});

@@ -42,7 +42,7 @@ jobs:
         run: node test/win/helper.js
       - name: Typing into all kinds of boxes
         if: startsWith(matrix.what, 'typing')
-        run: node test/win/typing.js "$('${{ matrix.what }}'.Split('-')[1])/4"
+        run: node test/win/typing.js "$('${{ matrix.what }}'.Split('-')[1])"
       - name: The installer
         if: matrix.what == 'installer'
         run: node test/win/installed.js setup/Slipstream-Setup.exe

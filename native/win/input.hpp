@@ -66,28 +66,50 @@ inline Box boxNow() {
 // Waits until a window has dealt with what was sent to it: it answers the first of these when it looks for its next message, and the second when it is done with that one.
 inline void rounds(HWND h, int n) { for (int i = 0; i < n; i++) { DWORD_PTR r; if (!SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 300, &r)) return; } }
 struct How { std::string way; double gap = 0; int rounds = 2; };
+// Letters are for the window that was in front when the typing began. If another program comes to the front in the middle of it, the rest must not go there.
+struct Stay {
+  HWND f = GetForegroundWindow(); DWORD pid = 0; Stay() { GetWindowThreadProcessId(f, &pid); }
+  bool gone() { HWND n = GetForegroundWindow(); if (n == f) return false; for (int k = 0; !n && k < 20; k++) { waitMs(3); n = GetForegroundWindow(); } if (!n || n == f) return false; DWORD p = 0; GetWindowThreadProcessId(n, &p); if (p == pid || (isStart(pid) && isStart(p))) { f = n; pid = p; return false; } return true; }
+  // The Start menu hands over to the search of Windows as soon as something is typed: another program, but the same place.
+  static bool isStart(DWORD pid) { std::string e = exeOf(pid); for (auto* s : {"StartMenuExperienceHost.exe", "SearchHost.exe", "SearchApp.exe", "SearchUI.exe", "ShellExperienceHost.exe"}) if (!_stricmp(e.c_str(), s)) return true; return false; }
+};
+#define ELSEWHERE "another window came to the front in the middle of typing"
 inline std::string typeAs(const std::string& t, const How& how, const Box& b) {
   std::wstring w; for (wchar_t c : u16(t)) if (c != L'\r') w += c;
-  if (how.way == "replace") { std::wstring s; for (wchar_t c : w) { if (c == L'\n') s += L'\r'; s += c; } DWORD_PTR r; return SendMessageTimeoutW(b.h, EM_REPLACESEL, TRUE, (LPARAM)s.c_str(), SMTO_ABORTIFHUNG, 3000, &r) ? "" : "the window did not answer"; }
+  if (how.way == "replace") {  // hands the text to the box itself, at the cursor. Undo takes it away again like anything else.
+    for (size_t i = 0; i < w.size();) { if (stopped()) return "cancelled"; size_t n = how.gap > 0 ? (w[i] >= 0xD800 && w[i] < 0xDC00 ? 2 : 1) : w.size(); std::wstring s; for (wchar_t c : w.substr(i, n)) { if (c == L'\n') s += L'\r'; s += c; } DWORD_PTR r; if (!SendMessageTimeoutW(b.h, EM_REPLACESEL, TRUE, (LPARAM)s.c_str(), SMTO_ABORTIFHUNG, 4000, &r)) return "the window did not answer"; i += n; if (how.gap > 0) waitMs(how.gap); }
+    return "";
+  }
   auto send = [&](INPUT* i, int n) { for (int k = 0; k < n; k++) i[k].ki.dwExtraInfo = SLIP_MAGIC; SendInput(n, i, sizeof(INPUT)); };
   auto packet = [&](const wchar_t* c, int n) { INPUT i[4]{}; for (int k = 0; k < n; k++) for (int u = 0; u < 2; u++) { INPUT& x = i[k * 2 + u]; x.type = INPUT_KEYBOARD; x.ki.wScan = c[k]; x.ki.dwFlags = KEYEVENTF_UNICODE | (u ? KEYEVENTF_KEYUP : 0); } send(i, n * 2); };
   auto real = [&](wchar_t c) { SHORT s = VkKeyScanExW(c, b.keys); if (s == -1 || (s & 0x600) || (MapVirtualKeyExW(s & 0xFF, MAPVK_VK_TO_CHAR, b.keys) & 0x80000000)) return false; INPUT i[4]{}; int n = 0; auto add = [&](WORD vk, bool up) { INPUT& x = i[n++]; x.type = INPUT_KEYBOARD; x.ki.wVk = vk; x.ki.wScan = (WORD)MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, b.keys); x.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0; }; if (s & 0x100) add(VK_LSHIFT, false); add(s & 0xFF, false); add(s & 0xFF, true); if (s & 0x100) add(VK_LSHIFT, true); send(i, n); return true; };
-  for (size_t i = 0; i < w.size(); i++) {
-    if (stopped()) return "cancelled"; wchar_t c = w[i]; int n = c >= 0xD800 && c < 0xDC00 && i + 1 < w.size() ? 2 : 1;
-    if (c == L'\n' || c == L'\t') { Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); } else if (how.way == "char") PostMessageW(b.h, WM_CHAR, c, 1); else if (how.way != "keys" || !real(c)) packet(&w[i], n);
+  Stay stay; for (size_t i = 0; i < w.size(); i++) {
+    if (stopped()) return "cancelled"; if (stay.gone()) return ELSEWHERE; wchar_t c = w[i]; int n = c >= 0xD800 && c < 0xDC00 && i + 1 < w.size() ? 2 : 1;
+    if (c == L'\n' || c == L'\t') { Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); } else if (how.way == "char") for (int k = 0; k < n; k++) PostMessageW(b.h, WM_CHAR, w[i + k], 1); else if (how.way != "keys" || !real(c)) packet(&w[i], n);
     if (n == 2) i++; if (how.gap > 0) waitMs(how.gap); if (how.rounds > 0) rounds(b.h, how.rounds);
   }
   return "";
 }
-inline std::string typeText(const std::string& t, double cps) {
-  std::wstring w = u16(t); std::vector<INPUT> in; double gap = cps > 0 ? 1000.0 / cps : 0; int inBurst = 0;
-  auto uni = [&](wchar_t c, bool up) { INPUT i{}; i.type = INPUT_KEYBOARD; i.ki.wScan = c; i.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0); i.ki.dwExtraInfo = SLIP_MAGIC; in.push_back(i); };
-  auto flush = [&] { if (!in.empty()) SendInput((UINT)in.size(), in.data(), sizeof(INPUT)); in.clear(); };
-  for (size_t i = 0; i < w.size(); i++) {
-    if (stopped()) { return "cancelled"; } wchar_t c = w[i]; if (c == L'\r') continue;
-    if (c == L'\n' || c == L'\t') { flush(); Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); waitMs(2); continue; }
-    uni(c, false); uni(c, true); bool pair = c >= 0xD800 && c < 0xDC00;
-    if (gap > 0 && !pair) { flush(); waitMs(gap); } else if (++inBurst >= 12 && !pair) { flush(); inBurst = 0; waitMs(1.5); }
+// Most boxes take letters as fast as they can be sent. The one in the Notepad of Windows 11 only looks up which letter was meant when it gets to it, and by then it is the last one that was sent:
+// "hello from the bar" becomes "hello rrrrrrrrrrrr", unless there are 20 ms between them. It gets the text in one piece instead. All of this was measured, see test/win/typing.js.
+// Letters go out in bursts only to the kinds of boxes on this list. Everywhere else they are sent one at a time, and the app reads back what has arrived.
+inline bool isNewNotepad(const Box& b) { return !_wcsnicmp(b.kind.c_str(), L"RichEditD2D", 11); }
+inline bool takesBursts(const Box& b) {
+  if (isNewNotepad(b)) return true; auto is = [](const std::wstring& s, const wchar_t* p) { return !_wcsnicmp(s.c_str(), p, wcslen(p)); }; for (auto* p : {L"Windows.UI.Core.CoreWindow", L"Windows.UI.Input.InputSite", L"Edit", L"RichEdit", L"WindowsForms10.EDIT", L"WindowsForms10.RichEdit", L"Chrome_", L"Mozilla", L"HwndWrapper["}) if (is(b.kind, p)) return true; return false;
+}
+inline std::string typeText(const std::string& t, double cps, const Box& b) {
+  if (isNewNotepad(b)) return typeAs(t, How{"replace", cps > 0 ? 1000.0 / cps : 0, 0}, b);
+  const bool fast = takesBursts(b); if (!fast || cps > 0) return typeAs(t, How{"packet", cps > 0 ? 1000.0 / cps : 0, fast ? 0 : 3}, b);
+  std::wstring w; for (wchar_t c : u16(t)) if (c != L'\r') w += c; std::vector<INPUT> in; auto flush = [&] { if (!in.empty()) SendInput((UINT)in.size(), in.data(), sizeof(INPUT)); in.clear(); }; int n = 0; Stay stay;
+  for (wchar_t c : w) {
+    if (stopped()) return "cancelled"; if (!n && stay.gone()) return ELSEWHERE; if (c == L'\n' || c == L'\t') { flush(); Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); waitMs(2); continue; }
+    for (int up = 0; up < 2; up++) { INPUT i{}; i.type = INPUT_KEYBOARD; i.ki.wScan = c; i.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0); i.ki.dwExtraInfo = SLIP_MAGIC; in.push_back(i); }
+    if (++n >= 12 && !(c >= 0xD800 && c < 0xDC00)) { flush(); n = 0; waitMs(1.5); }
   }
   flush(); return "";
+}
+// The Notepad of Windows 11 opens with whatever was in it the last time. Something new belongs on a page of its own, not in the middle of an old note.
+inline void newPage() {
+  Box b = boxNow(); if (!isNewNotepad(b)) return; auto full = [](HWND h) { DWORD_PTR n = 0; SendMessageTimeoutW(h, WM_GETTEXTLENGTH, 0, 0, SMTO_ABORTIFHUNG, 500, &n); return n > 0; };
+  if (!full(b.h)) return; pressKeys("ctrl+n", 1); double t = nowMs(); while (!stopped() && nowMs() - t < 2500) { waitMs(20); Box n = boxNow(); if (isNewNotepad(n) && !full(n.h)) return; }
 }
