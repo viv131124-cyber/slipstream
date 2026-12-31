@@ -1,12 +1,14 @@
 # Runs Slipstream on real Windows. Everything runs at the same time, each part on its own machine: Windows Server on an ordinary processor (where the times count),
 # and Windows 11 as people have it at home. That one runs on an ARM processor, which has to translate our program, so it says what works and not how fast it is.
 name: windows
+run-name: ${{ inputs.tag || 'windows' }}
 # Started by hand only, so that uploading code costs nothing. `parts` picks the machines, for example [{"os":"windows-latest","what":"helper"}]; empty = everything.
 on:
   workflow_dispatch:
     inputs:
       parts: { description: 'which parts, as JSON (empty = all)', required: false }
       only: { description: part of a test name, required: false }
+      tag: { description: a name to find this run by, required: false }
       grid: { description: seconds for the click grid, default: '60' }
 permissions: { contents: write }  # only to be able to see the unpublished installer
 env: { GH_TOKEN: '${{ github.token }}', ONLY: '${{ inputs.only }}', GRID: "${{ inputs.grid || '60' }}", OUT: 'out' }

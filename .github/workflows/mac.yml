@@ -1,10 +1,12 @@
 # Runs Slipstream on real Macs. Started by hand only. `parts` picks the machines, for example [{"os":"macos-latest","what":"helper"}]; empty = everything.
 name: mac
+run-name: ${{ inputs.tag || 'mac' }}
 on:
   workflow_dispatch:
     inputs:
       parts: { description: 'which parts, as JSON (empty = all)', required: false }
       only: { description: part of a test name, required: false }
+      tag: { description: a name to find this run by, required: false }
       grid: { description: seconds for the click grid, default: '60' }
 permissions: { contents: write }  # only to be able to see the unpublished test build
 env: { GH_TOKEN: '${{ github.token }}', ONLY: '${{ inputs.only }}', GRID: "${{ inputs.grid || '60' }}", OUT: 'out' }
