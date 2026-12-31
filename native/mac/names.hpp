@@ -140,6 +140,11 @@ struct Focus {
   static void through() {
     const int64_t n = g_sent; if (g_done >= n) return; const double t0 = nowMs(), most = g_counted && !IsSecureEventInputEnabled() ? 500 : 45; while (g_passed < n && nowMs() - t0 < most) waitMs(0.5); waitMs(1); const pid_t p = activePid(); CF<CFTypeRef> v; for (int k = 0; p && p != g_us && k < 4; k++) if (AXUIElementCopyAttributeValue(axApp(p), kAXRoleAttribute, v.out()) != kAXErrorSuccess) break; g_done = n;
   }
+  // The same before the keyboard goes somewhere else, or the window it is in changes: a slow program gets the time to take everything, with one answer for every key. One that does not answer at all is not waited for.
+  static void landed(double most = 3000) {
+    static int64_t took = 0; const int64_t n = g_sent; if (took >= n) return; int64_t left = std::min<int64_t>(n - took, 400); took = n; through(); const bool was = stopped(); const double t = nowMs(); const pid_t p = activePid(); CF<CFTypeRef> v;
+    while (p && p != g_us && left > 0 && nowMs() - t < most && (was || !stopped())) { const double a = nowMs(); if (AXUIElementCopyAttributeValue(axApp(p), kAXRoleAttribute, v.out()) == kAXErrorSuccess) left--; else if (nowMs() - a < 300) return; }
+  }
   static bool range(AXUIElementRef e, CFRange& r) { auto v = axGet(e, kAXSelectedTextRangeAttribute); return v && CFGetTypeID(v.p) == AXValueGetTypeID() && AXValueGetValue((AXValueRef)v.p, kAXValueTypeCFRange, &r); }
   static std::string part(AXUIElementRef e, CFRange r) { CF<AXValueRef> v(AXValueCreate(kAXValueTypeCFRange, &r)); auto s = axAsk(e, kAXStringForRangeParameterizedAttribute, v.p); return str(s.p); }
   // Programs for writing that come with the Mac take a text in one piece, through the door that dictation uses too. As single letters macOS would "correct" it: "new note" became "New note", and a name can become another word.

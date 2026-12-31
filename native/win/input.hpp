@@ -42,6 +42,17 @@ inline bool keyOf(std::string k, Key& out) {
 }
 inline void sendKey(Key k, bool up) { INPUT i{}; i.type = INPUT_KEYBOARD; i.ki.wVk = k.vk; i.ki.wScan = (WORD)MapVirtualKeyW(k.vk, MAPVK_VK_TO_VSC); i.ki.dwFlags = (k.ext ? KEYEVENTF_EXTENDEDKEY : 0) | (up ? KEYEVENTF_KEYUP : 0); i.ki.dwExtraInfo = SLIP_MAGIC; SendInput(1, &i, sizeof i); }
 
+// Keys and letters wait in a queue that belongs to the window they are for. When the keyboard goes to another window, Windows throws away what that one has not looked at yet: a slow program would lose most of a text.
+// So before the keyboard goes anywhere else, the window gets the time to take what was sent to it. It answers a question (WM_NULL) whenever it looks for its next message, and takes one of those that wait each time: after as many answers as there are messages, all of them have been taken.
+struct Due { HWND h = nullptr; int n = 0; double t = 0; };
+inline std::mutex g_dueM; inline Due g_due;
+inline void owes(HWND h, int n) { if (!h || n <= 0) return; std::lock_guard<std::mutex> l(g_dueM); const double t = nowMs(); g_due = {h, (g_due.h == h && t - g_due.t < 5000 ? g_due.n : 0) + n, t}; }
+inline void landed(double most = 3000) {
+  Due d; { std::lock_guard<std::mutex> l(g_dueM); d = g_due; g_due = Due{}; } if (!d.h || nowMs() - d.t > 5000) return; const bool was = stopped(); const double t = nowMs();
+  for (int i = 0; i < d.n && nowMs() - t < most && (was || !stopped());) { DWORD_PTR r; SetLastError(0); if (SendMessageTimeoutW(d.h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 40, &r)) i++; else if (GetLastError() != ERROR_TIMEOUT) return; else waitMs(2); }
+}
+// The same before the mouse is pressed on a window that has a queue of its own. In the same one everything stays in order.
+inline void landedBefore(POINT p) { HWND h; { std::lock_guard<std::mutex> l(g_dueM); h = g_due.h; } if (!h) return; HWND at = WindowFromPoint(p); if (!at || GetWindowThreadProcessId(at, nullptr) != GetWindowThreadProcessId(h, nullptr)) landed(); }
 inline std::vector<std::string> splitKeys(const std::string& s) { std::vector<std::string> v; std::string c; for (size_t i = 0; i < s.size(); i++) { if (s[i] == '+' && !c.empty()) { v.push_back(c); c.clear(); } else if (s[i] != ' ') c += s[i]; } if (!c.empty()) v.push_back(c); return v; }
 struct Held {  // presses keys now and always lets go of them, even when cancelled
   std::vector<Key> k; bool ok = true; std::string bad;
@@ -79,8 +90,8 @@ inline std::string typeAs(const std::string& t, const How& how, const Box& b) {
   auto send = [&](INPUT* i, int n) { for (int k = 0; k < n; k++) i[k].ki.dwExtraInfo = SLIP_MAGIC; SendInput(n, i, sizeof(INPUT)); };
   auto packet = [&](const wchar_t* c, int n) { INPUT i[4]{}; for (int k = 0; k < n; k++) for (int u = 0; u < 2; u++) { INPUT& x = i[k * 2 + u]; x.type = INPUT_KEYBOARD; x.ki.wScan = c[k]; x.ki.dwFlags = KEYEVENTF_UNICODE | (u ? KEYEVENTF_KEYUP : 0); } send(i, n * 2); };
   auto real = [&](wchar_t c) { SHORT s = VkKeyScanExW(c, b.keys); if (s == -1 || (s & 0x600) || (MapVirtualKeyExW(s & 0xFF, MAPVK_VK_TO_CHAR, b.keys) & 0x80000000)) return false; INPUT i[4]{}; int n = 0; auto add = [&](WORD vk, bool up) { INPUT& x = i[n++]; x.type = INPUT_KEYBOARD; x.ki.wVk = vk; x.ki.wScan = (WORD)MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, b.keys); x.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0; }; if (s & 0x100) add(VK_LSHIFT, false); add(s & 0xFF, false); add(s & 0xFF, true); if (s & 0x100) add(VK_LSHIFT, true); send(i, n); return true; };
-  Stay stay; for (size_t i = 0; i < w.size(); i++) {
-    if (stopped()) return "cancelled"; if (stay.gone()) return ELSEWHERE; wchar_t c = w[i]; int n = c >= 0xD800 && c < 0xDC00 && i + 1 < w.size() ? 2 : 1;
+  struct Owes { HWND h; int n = 0; ~Owes() { owes(h, n); } } o{b.h}; Stay stay; for (size_t i = 0; i < w.size(); i++) {
+    o.n += 3; if (stopped()) return "cancelled"; if (stay.gone()) return ELSEWHERE; wchar_t c = w[i]; int n = c >= 0xD800 && c < 0xDC00 && i + 1 < w.size() ? 2 : 1;
     if (c == L'\n' || c == L'\t') { Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); } else if (how.way == "char") for (int k = 0; k < n; k++) PostMessageW(b.h, WM_CHAR, w[i + k], 1); else if (how.way != "keys" || !real(c)) packet(&w[i], n);
     if (n == 2) i++; if (how.gap > 0) waitMs(how.gap); if (how.rounds > 0) rounds(b.h, how.rounds);
   }
@@ -96,9 +107,9 @@ inline bool takesBursts(const Box& b) {
 inline std::string typeText(const std::string& t, double cps, const Box& b) {
   if (isNewNotepad(b)) return typeAs(t, How{"replace", cps > 0 ? 1000.0 / cps : 0, 0}, b);
   const bool fast = takesBursts(b); if (!fast || cps > 0) return typeAs(t, How{"packet", cps > 0 ? 1000.0 / cps : 0, fast ? 0 : 3}, b);
-  std::wstring w; for (wchar_t c : u16(t)) if (c != L'\r') w += c; std::vector<INPUT> in; auto flush = [&] { if (!in.empty()) SendInput((UINT)in.size(), in.data(), sizeof(INPUT)); in.clear(); }; int n = 0; Stay stay;
+  std::wstring w; for (wchar_t c : u16(t)) if (c != L'\r') w += c; std::vector<INPUT> in; struct Owes { HWND h; int n = 0; ~Owes() { owes(h, n); } } o{b.h}; auto flush = [&] { if (!in.empty()) SendInput((UINT)in.size(), in.data(), sizeof(INPUT)); in.clear(); }; int n = 0; Stay stay;
   for (wchar_t c : w) {
-    if (stopped()) return "cancelled"; if (!n && stay.gone()) return ELSEWHERE; if (c == L'\n' || c == L'\t') { flush(); Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); waitMs(2); continue; }
+    o.n += 3; if (stopped()) return "cancelled"; if (!n && stay.gone()) return ELSEWHERE; if (c == L'\n' || c == L'\t') { flush(); Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); waitMs(2); continue; }
     for (int up = 0; up < 2; up++) { INPUT i{}; i.type = INPUT_KEYBOARD; i.ki.wScan = c; i.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0); i.ki.dwExtraInfo = SLIP_MAGIC; in.push_back(i); }
     if (++n >= 12 && !(c >= 0xD800 && c < 0xDC00)) { flush(); n = 0; waitMs(1.5); }
   }
@@ -113,7 +124,7 @@ inline bool mustShow(const std::string& combo, const Mark& m) {
   return combo == "enter" || combo == "shift+enter" || combo == "space" || combo == "tab" || (combo.size() == 1 && isalnum((unsigned char)combo[0]));
 }
 inline std::string pressKeys(const std::string& combo, int repeat) {
-  for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; } const Box b = boxNow(); const bool late = isNewNotepad(b); const double hold = takesBursts(b) ? 8 : 26; double most = 120; bool deaf = false;
+  for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; } const Box b = boxNow(); const bool late = isNewNotepad(b); const double hold = takesBursts(b) ? 8 : 26; double most = 120; bool deaf = false; { const auto k = splitKeys(combo); auto has = [&](const char* x) { for (auto& s : k) if (!_stricmp(s.c_str(), x)) return true; return false; }; if (has("win") || has("super") || has("cmd") || has("meta") || has("windows") || (k.size() > 1 && (has("tab") || has("esc") || has("escape")))) landed();  /* Windows itself acts on these at once, before the window has read what came first */ owes(b.h, std::max(1, std::min(100, repeat)) * (2 * (int)k.size() + 1)); }
   for (int r = 0; r < std::max(1, std::min(100, repeat)); r++) {
     if (stopped()) return "cancelled"; if (late) { const Mark was(b.h); const bool sure = !deaf && mustShow(combo, was); Held h(combo); double t = nowMs(); bool seen = false; while (!stopped() && nowMs() - t < (sure ? 1500 : most) && !(seen = !(Mark(b.h) == was))) waitMs(2); if (!seen) { most = 30; deaf = true; } continue; }
     { Held h(combo); if (h.k.size() > 1) waitMs(hold); } if (r + 1 < repeat) waitMs(8);

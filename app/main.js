@@ -105,11 +105,11 @@ async function leaveBar() {
   overlay.setFocusable(false); if (!BOX && !HIDE) overlay.blur(); overlay.setAlwaysOnTop(true, 'screen-saver'); if (real) link.request({ op: 'bar', on: false }, 1500).catch(() => {});
 }
 // On a Mac the bar is a panel: it takes the keyboard while the app behind stays the active one. The helper is told, so that what they type here does not count as taking over.
-async function barKeys() { const tell_ = () => link.request({ op: 'bar', on: true }, 1500).catch(() => null); await tell_(); for (let k = 0; k < 5 && focusedBar && !overlay.isDestroyed(); k++) { overlay.focus(); overlay.webContents.focus(); ui('focus'); if (overlay.isFocused()) return; await sleep(30); } if (focusedBar) log('the typing bar did not get the keyboard'); }
+async function barKeys() { const tell_ = () => link.request({ op: 'bar', on: true }, 5000).catch(() => null); await tell_(); for (let k = 0; k < 5 && focusedBar && !overlay.isDestroyed(); k++) { overlay.focus(); overlay.webContents.focus(); ui('focus'); if (overlay.isFocused()) return; await sleep(30); } if (focusedBar) log('the typing bar did not get the keyboard'); }
 // Windows does not hand the keyboard to every program that asks for it, and Electron does not notice: it says that the bar has it, while the letters go somewhere else.
 // So the helper, which has better ways to ask, brings the bar to the front and looks whether it stays there. On the way the window may lose the keyboard for a moment: that does not count as leaving it.
 let taking = 0; async function takeKeys() {
-  const me = hwnd(overlay), bar = (take) => link.request({ op: 'bar', hwnd: me, take }, 1500).catch(() => null), pause = (ms) => new Promise((r) => setTimeout(r, ms)); taking++; let r = null;
+  const me = hwnd(overlay), bar = (take) => link.request({ op: 'bar', hwnd: me, take }, take ? 5000 : 1500).catch(() => null)  /* a slow program gets the time to take what was typed into it */, pause = (ms) => new Promise((r) => setTimeout(r, ms)); taking++; let r = null;
   try { for (let k = 0; k < 4 && focusedBar; k++) { r = await bar(true); if (!focusedBar || overlay.isDestroyed()) return; overlay.focus(); overlay.webContents.focus(); ui('focus'); if (!r || !r.ok) return; await pause(30); r = await bar(false); if (r && r.front) return; } } finally { taking--; }
   if (focusedBar && r && r.ok && !r.front) log('the typing bar did not get the keyboard');
 }

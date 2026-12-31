@@ -69,7 +69,7 @@ inline void closeStart() {
   }
 }
 inline bool toFront(HWND h) {
-  if (!IsWindow(h)) return false; if (IsIconic(h)) ShowWindow(h, SW_RESTORE); if (GetForegroundWindow() == h) return true; if (!isStart(h)) closeStart();
+  if (!IsWindow(h)) return false; if (IsIconic(h)) ShowWindow(h, SW_RESTORE); if (GetForegroundWindow() == h) return true; landed(); if (!isStart(h)) closeStart();
   DWORD me = GetCurrentThreadId(), fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), th = GetWindowThreadProcessId(h, nullptr); bool a = fg && fg != me && AttachThreadInput(me, fg, TRUE), b = th && th != me && th != fg && AttachThreadInput(me, th, TRUE);
   BringWindowToTop(h); SetForegroundWindow(h); if (a) AttachThreadInput(me, fg, FALSE); if (b) AttachThreadInput(me, th, FALSE);
   if (GetForegroundWindow() != h) { INPUT i[2]{}; i[0].type = i[1].type = INPUT_KEYBOARD; i[0].ki.wVk = i[1].ki.wVk = VK_LMENU; i[1].ki.dwFlags = KEYEVENTF_KEYUP; i[0].ki.dwExtraInfo = i[1].ki.dwExtraInfo = SLIP_MAGIC; SendInput(1, &i[0], sizeof(INPUT)); SetForegroundWindow(h); SendInput(1, &i[1], sizeof(INPUT)); }  // Windows allows it while Alt is down
@@ -114,9 +114,10 @@ inline std::string clearWay(int n, POINT p) {
 }
 // A thing out of the list belongs to the window that was in front. What is always on top (the taskbar, a small floating window) may lie over it, and a window can reach out of the screen.
 // Then another spot of the thing is taken, one that can be seen: never the taskbar instead. 1: the middle is fine, or nobody can say. 2: another spot, in p. 0: nothing of it can be seen, and `over` is there instead (nullptr: it is outside the screen).
-inline int openSpot(int n, const RECT& b, POINT& p, HWND& over) {
+// `sure`: right before the click, when its window has been brought to the front. Then the spot has to belong to that window, and nothing else will do.
+inline int openSpot(int n, const RECT& b, POINT& p, HWND& over, bool sure = false) {
   over = nullptr; HWND f = nullptr; if (n > 0) { std::lock_guard<std::mutex> l(g_topsM); for (auto& x : g_tops) if (x.n == n) { f = x.front; break; } } if (!f || !IsWindow(f)) return 1;
-  auto good = [&](POINT q) { if (!MonitorFromPoint(q, MONITOR_DEFAULTTONULL)) return false; HWND h = WindowFromPoint(q); if (h) h = GetAncestor(h, GA_ROOT); if (!h || !(GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) || isOwn(h) || belongs(h, f)) return true; over = h; return false; };
+  auto good = [&](POINT q) { if (!MonitorFromPoint(q, MONITOR_DEFAULTTONULL)) return false; HWND h = WindowFromPoint(q); if (h) h = GetAncestor(h, GA_ROOT); const bool top = h && (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOPMOST); if (h ? (isOwn(h) ? top : belongs(h, f)) || (!sure && !top && !isNobody(h)) : !sure) return true; over = h; return false; };
   if (good(p)) return 1; const LONG w = b.right - b.left, h = b.bottom - b.top; const POINT mid = p; std::vector<POINT> v; for (int i = 1; i < 12; i++) for (int k = 1; k < 8; k++) v.push_back({b.left + w * i / 12, b.top + h * k / 8});
   auto gap = [&](const POINT& q) { return std::hypot((double)(q.x - mid.x), (double)(q.y - mid.y)); }; std::sort(v.begin(), v.end(), [&](const POINT& a, const POINT& c) { return gap(a) < gap(c); }); for (auto& q : v) if (good(q)) { p = q; return 2; } return 0;
 }
@@ -129,16 +130,16 @@ inline bool elsewhere(HWND must) {
 // Call before() first; after() then brings the new window to the front if that has not happened by itself, unless they went to another window meanwhile.
 struct Follow {
   std::shared_ptr<std::set<HWND>> had = std::make_shared<std::set<HWND>>(); HWND from = nullptr;
-  void before() { closeStart(); for (auto& w : listWindows()) had->insert(w.h); from = GetForegroundWindow(); }
+  void before() { landed(); closeStart(); for (auto& w : listWindows()) had->insert(w.h); from = GetForegroundWindow(); }
   void after() { std::thread([had = had, from = from, ep = t_epoch] { t_epoch = ep; HWND n = nullptr; double t0 = nowMs(), seen = 0; while (nowMs() - t0 < 15000 && !stopped()) { HWND f = GetForegroundWindow(); if (!n) { struct S { std::set<HWND>* had; HWND r; } s{had.get(), nullptr}; EnumWindows([](HWND w, LPARAM lp) -> BOOL { auto* s = (S*)lp; if (!s->had->count(w) && isAppWindow(w) && !IsIconic(w)) { s->r = w; return FALSE; } return TRUE; }, (LPARAM)&s); if (s.r) { n = s.r; seen = nowMs(); } } if (n) { if (f == n || !IsWindow(n)) return; if (f && f != from && !isOwn(f) && !isNobody(f)) return; if (nowMs() - seen > 90) { toFront(n); return; } } Sleep(12); } }).detach(); }
 };
 inline std::string windowDo(HWND h, const std::string& what, const RECT& work) {
-  if (!IsWindow(h)) return "no such window";
+  if (!IsWindow(h)) return "no such window"; landed();
   if (what == "close") { PostMessageW(h, WM_CLOSE, 0, 0); return ""; } if (what == "minimize" || what == "min") { ShowWindow(h, SW_MINIMIZE); return ""; } if (what == "maximize" || what == "max") { ShowWindow(h, SW_MAXIMIZE); return ""; } if (what == "restore") { ShowWindow(h, SW_RESTORE); return ""; } if (what == "focus") return toFront(h) ? "" : "Windows would not bring it to the front";
   int w = work.right - work.left, hh = work.bottom - work.top; if (what == "fit") {  // onto the part of the screen that is free, as far as it fits; it stays as big as it is if it can
     if (IsZoomed(h) || IsIconic(h)) return "it is on the screen already"; RECT o; GetWindowRect(h, &o); const RECT f = frameOf(h); int W = f.right - f.left, H = f.bottom - f.top; if (GetWindowLongW(h, GWL_STYLE) & WS_THICKFRAME) { W = std::min(W, w); H = std::min(H, hh); }
     const int x = std::max((int)work.left, std::min((int)f.left, (int)work.right - W)), y = std::max((int)work.top, std::min((int)f.top, (int)work.bottom - H)); if (x == f.left && y == f.top && W == f.right - f.left && H == f.bottom - f.top) return "it is on the screen already";
-    return SetWindowPos(h, nullptr, x - (f.left - o.left), y - (f.top - o.top), W + (f.left - o.left) + (o.right - f.right), H + (f.top - o.top) + (o.bottom - f.bottom), SWP_NOZORDER | SWP_NOACTIVATE) ? "" : "that window cannot be moved";
+    if (!SetWindowPos(h, nullptr, x - (f.left - o.left), y - (f.top - o.top), W + (f.left - o.left) + (o.right - f.right), H + (f.top - o.top) + (o.bottom - f.bottom), SWP_NOZORDER | SWP_NOACTIVATE)) return "that window cannot be moved"; toFront(h); return "";  /* a person pulls a window up by its title bar, and that brings it to the front */
   }
   RECT t = work; if (what == "left") t.right = work.left + w / 2; else if (what == "right") t.left = work.left + w / 2; else if (what == "top") t.bottom = work.top + hh / 2; else if (what == "bottom") t.top = work.top + hh / 2; else return "unknown window action";
   ShowWindow(h, SW_RESTORE); RECT o, f; GetWindowRect(h, &o); f = frameOf(h); SetWindowPos(h, nullptr, t.left - (f.left - o.left), t.top - (f.top - o.top), (t.right - t.left) + (f.left - o.left) + (o.right - f.right), (t.bottom - t.top) + (f.top - o.top) + (o.bottom - f.bottom), SWP_NOZORDER); return "";
