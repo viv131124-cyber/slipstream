@@ -33,7 +33,8 @@ class Bubble {
   constructor(id, at) {
     this.id = id; this.task = task; this.q = ''; this.text = ''; this.at = at; this.e = el('div', 'bub', layer); this.e.innerHTML = '<div class="tx"></div><button class="x" aria-label="Close">×</button>'; this.tx = $('.tx', this.e); this.pen = el('i', 'pen', this.tx); this.e.style.maxWidth = Math.min(566, innerWidth - 60) + 'px'; this.e.style.width = 'max-content'; $('.x', this.e).onclick = () => this.close(); agent.classList.add('off'); this.place(); shown.push(this); kick();
   }
-  add(t) { this.q += t; kick(); }
+  add(t) { if (this.let) { clearTimeout(this.t); this.let = this.over = false; this.tx.append(this.pen); } this.q += t; kick(); }  /* more to say after all */
+  again() { if (this.let) { clearTimeout(this.t); this.t = setTimeout(() => this.close(), this.brief ? 5200 : 16000 + this.text.length * 90); } }  /* the same once more: it only stays longer */
   // Quick, but never so quick that it just appears.
   write(dt) { if (!this.q) { if (this.over && !this.let) this.leave(); return false; } const n = Math.max(1, Math.ceil(this.q.length * 0.09 + dt * 75)); let cut = Math.min(this.q.length, n); const part = this.q.slice(0, cut); this.q = this.q.slice(cut); this.text += part; const s = document.createElement('span'); s.textContent = part; this.tx.insertBefore(s, this.pen); this.fit(); return true; }
   fit() { this.place(); if (this.at) for (const o of shown) if (!o.at && !o.closed) o.place(); }
@@ -49,7 +50,7 @@ class Bubble {
   close() { if (this.closed) return; this.closed = true; clearTimeout(this.t); this.e.classList.add('out'); bubs.delete(this.id); shown = shown.filter((b) => b !== this); setTimeout(() => { this.e.remove(); for (const b of shown) if (!b.at) b.place(); }, 240); }
 }
 function bubble(d) {
-  let b = bubs.get(d.id); if (b && d.whole && b.text + b.q !== d.text) { b.close(); b = null; } if (!b) { if (!d.text && !d.more) return; for (const o of [...shown]) if (o.task !== task || o.brief) o.close(); if (shown.filter((o) => !o.at).length >= 3) shown.find((o) => !o.at).close(); b = new Bubble(d.id); bubs.set(d.id, b); if (d.end) d = { ...d, more: d.text, text: undefined }; }
+  let b = bubs.get(d.id); if (b && d.whole) { if (b.text + b.q === d.text) return b.again(); b.close(); b = null; } if (!b) { if (!d.text && !d.more) return; for (const o of [...shown]) if (o.task !== task || o.brief) o.close(); if (shown.filter((o) => !o.at).length >= 3) shown.find((o) => !o.at).close(); b = new Bubble(d.id); bubs.set(d.id, b); if (d.end) d = { ...d, more: d.text, text: undefined }; }
   if (d.more) b.add(d.more); if (d.whole) { b.add(d.text); b.end(d.brief); } if (d.end) b.end();
 }
 
