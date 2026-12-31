@@ -17,7 +17,7 @@ volume 40
 wait 0.5            only when something needs time
 zoom 100,80,400,300 see that part of the picture larger next turn
 whenever #3b82f6 click in 200,60,800,800 for 60s
-                    a reflex: the PC itself clicks anything of that colour in that area again and again, far faster than you can. Use it for games and repeated targets.
+                    a reflex: the PC itself clicks anything of that colour in that area again and again, far faster than you can. Without an area it watches the window in front. Use it for games and repeated targets.
 say The total is 45 dollars
                     show words on screen. This is how you answer questions. Keep it under 20 words.
 point 14 this one   draw an arrow to something and label it. Also: circle 14, circle 100,80,60,40, tick 14, note 300,200 some words

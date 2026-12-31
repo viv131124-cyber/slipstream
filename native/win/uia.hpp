@@ -26,7 +26,7 @@ struct Uia {
   std::vector<Elem> bar; std::vector<IUIAutomationElement*> barKept; HWND barWin = nullptr, barFor = nullptr; double barT = 0;  // the taskbar, as it was a moment ago
   void dropBar() { for (auto* e : barKept) e->Release(); barKept.clear(); bar.clear(); }
   void drop() { dropBar(); for (auto* e : kept) if (e) e->Release(); kept.clear(); for (auto& o : olds) for (auto* e : o.kept) if (e) e->Release(); olds.clear(); }
-  void shelve() { if (gen) { Old o; o.gen = gen; o.kept.swap(kept); for (auto& e : last) o.r.push_back(e.r); olds.push_back(std::move(o)); while (olds.size() > 3) { for (auto* e : olds.front().kept) if (e) e->Release(); olds.pop_front(); } } gen++; }
+  void shelve() { if (gen) { Old o; o.gen = gen; o.kept.swap(kept); for (auto& e : last) o.r.push_back(e.r); olds.push_back(std::move(o)); while (olds.size() > 8) { for (auto* e : olds.front().kept) if (e) e->Release(); olds.pop_front(); } } gen++; }
 
   bool init() {
     if (FAILED(CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)a.out())) && FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)a.out()))) return false;

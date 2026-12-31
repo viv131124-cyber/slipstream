@@ -4,12 +4,12 @@ const { CHAT } = require('./guard'); const sleep = (ms) => new Promise((r) => se
 
 class Hands {
   constructor(link, { size = [1280, 800], onCursor = () => {}, log = () => {} } = {}) {
-    this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.els0 = null;
+    this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.ripe = new Set();
     link.on('change', () => { this.dirty = true; this.changeT = performance.now(); if (this.alive) { clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.look().catch(() => {}), 60); } });
   }
   async begin() { this.apps = (await this.link.request({ op: 'apps' }, 20000).catch(() => ({ apps: [] }))).apps || []; await this.refreshWindows(); }
   async refreshWindows() { this.windows = (await this.link.request({ op: 'windows' }).catch(() => ({ wins: [] }))).wins || []; return this.windows; }
-  async watch(on) { if (this.watching === on) return; this.watching = on; await this.link.request({ op: 'watch', on }).catch(() => {}); }
+  async watch(on) { if (this.watching === on) return; this.watching = on; if (on) this.ripe.clear();  /* browsers switch the list off again when nobody has asked for a while */ await this.link.request({ op: 'watch', on }).catch(() => {}); }
 
   // The current screen: a small picture plus the list of things on it. Reuses the last one when nothing has changed since.
   // The picture and the name of the window are there at once. The list of a heavy page can take most of a second: whoever asks for the screen waits for it a little, not for all of it, and it is added as soon as it comes.
@@ -21,12 +21,27 @@ class Hands {
       if (known && this.elsOf !== undefined && this.elsOf !== shot.hwnd) this.els = [];  /* what was in the last window is not in this one */
       v.wait = ui.then(async (u) => {
         v.wait = null; if (!u || !u.ok || (known && u.hwnd !== undefined && u.hwnd !== v.hwnd)) { if (this.view === v) this.dirty = true; return; } if (!known) { Object.assign(v, { title: u.title, exe: u.exe, hwnd: u.hwnd, admin: u.admin }); if (await this.follow(u)) { v.moved = true; return; } }
-        v.els = u.els; v.gen = u.gen; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) { this.els = u.els; this.elsOf = u.hwnd; } this.scanMs = u.ms;
+        this.take(v, u); this.scanMs = u.ms; v.page = new Promise((k) => { v.ready = k; }); this.ripen(v, u).catch(() => {}).finally(v.ready);
       }); this.view = v; return v;
     })().finally(() => { if (this.busyLook === p) this.busyLook = null; }); this.busyLook = p; return p.then((v) => this.listed(v));
   }
+  take(v, u) { v.els = u.els; v.gen = u.gen; v.lazy = !!u.lazy; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) { this.els = u.els; this.elsOf = u.hwnd; } }
   // Waits for the list for about as long as the last one took. One that takes far too long is not waited for: the picture says enough to go on with.
-  async listed(v) { if (v.wait) { const ms = this.scanMs === undefined ? 700 : this.scanMs > 600 ? 60 : Math.max(200, Math.min(450, this.scanMs * 1.3)); await Promise.race([v.wait, sleep(ms)]); } return v.moved ? this.look(true) : v; }
+  // The first time in a browser window, the page is worth waiting for a little longer: without it there is only the frame of the window.
+  async listed(v) {
+    if (v.wait) { const ms = this.scanMs === undefined ? 700 : this.scanMs > 600 ? 60 : Math.max(200, Math.min(450, this.scanMs * 1.3)); await Promise.race([v.wait, sleep(ms)]); }
+    if (v.lazy && v.page && !this.ripe.has(v.hwnd) && !(this.scanMs > 600)) await Promise.race([v.page, sleep(900)]); while (v.next) v = v.next; return v.moved ? this.look(true) : v;
+  }
+  // Browsers, and apps that are made of web pages, only build the list of what is on a page once somebody has asked for it, and say nothing when it is ready or different: on the screen nothing moves.
+  // So such a window is asked again and again until the page is in the list and stays the same, and once more after every change. Each new list goes into a new view with the same picture: the AI may still be answering with the numbers of an earlier one.
+  async ripen(v, u) {
+    const h = u.hwnd, page = (l) => { const d = l.find((e) => e.r === 'document'); return !!d && l.some((e) => e.r !== 'document' && e.x + e.w / 2 > d.x && e.x + e.w / 2 < d.x + d.w && e.y + e.h / 2 > d.y && e.y + e.h / 2 < d.y + d.h); }, old = this.ripe.has(h) || (u.lazy && page(u.els)), sign = (l) => l.map((e) => `${e.r}|${e.n}|${e.v || ''}|${e.x},${e.y}`).join('\n'); let s = sign(u.els), same = 0; if (old) this.ripe.add(h);
+    for (const gap of old ? (u.lazy ? [350, 400, 600] : []) : u.lazy ? [60, 80, 120, 180, 250, 350, 500, 700, 900] : [250, 700]) {
+      await sleep(gap); if (!this.alive || this.view !== v || this.dirty || this.busyLook) return; const n = await this.scan(); if (!n || !n.ok || n.hwnd !== h || this.view !== v) return; const z = sign(n.els);
+      if (z === s) { if (old || (page(n.els) && ++same > 1)) break; continue; } s = z; same = 0; const w = { ...v, next: null }; this.view = v.next = w; this.take(w, n); if (page(n.els)) { this.ripe.add(h); w.ready(); } v = w;
+    }
+    this.ripe.add(h);
+  }
   // One scan at a time, and at most one waiting: a heavy page would otherwise fall further and further behind.
   scan() {
     if (this.scanning) return this.nextScan || (this.nextScan = this.scanning.then(() => { this.nextScan = null; return this.scan(); }));
@@ -67,7 +82,7 @@ class Hands {
   // a: action from the AI or the instant layer. v: the view its numbers refer to.
   async do(a, v = this.view) {
     if (/^(?:click|hover|type|fill|keys|hold|scroll|drag|reflex)$/.test(a.op)) await this.outOfReach();
-    if (this.pending && /^(?:type|keys|fill|scroll|drag|hold)$/.test(a.op)) await this.arrived(); if (/^(?:open|launch|place)$/.test(a.op)) { if (this.pending && performance.now() - this.pending.t < 900) await this.arrived(900); else { this.pending = null; await this.refreshWindows(); } this.opening(); }
+    if (this.pending && /^(?:type|keys|fill|scroll|drag|hold|reflex)$/.test(a.op)) await this.arrived(); if (/^(?:open|launch|place)$/.test(a.op)) { if (this.pending && performance.now() - this.pending.t < 900) await this.arrived(900); else { this.pending = null; await this.refreshWindows(); } this.opening(); }
     switch (a.op) {
       case 'click': case 'hover': { const p = a.el ? { x: a.el.x + a.el.w / 2 | 0, y: a.el.y + a.el.h / 2 | 0 } : await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, a.op === 'click'); if (a.op === 'hover') return this.req({ op: 'move', x: p.x, y: p.y, ms: 0 }); return this.req({ op: 'click', x: p.x, y: p.y, button: a.button || 'left', count: a.count || 1, mods: a.mods || '', back: this.keepPointer && !a.stay }); }
       case 'type': return this.write(a.text, { deliberate: 60, balanced: 180 }[this.speed] || 0);
@@ -82,10 +97,12 @@ class Hands {
       case 'win': { let hwnd = a.hwnd; if (a.title) { const t = norm(a.title), w = (await this.refreshWindows()).find((x) => norm(x.title).includes(t) || norm(x.exe).startsWith(t)); if (!w) throw Object.assign(new Error('no window called ' + a.title), { known: true }); hwnd = w.hwnd; } return this.req({ op: 'win', what: { min: 'minimize', max: 'maximize' }[a.what] || a.what, ...(hwnd ? { hwnd } : {}) }); }
       case 'volume': return this.req({ op: 'volume', ...(a.to !== undefined ? { to: a.to } : {}), ...(a.by !== undefined ? { by: a.by } : {}), ...(a.mute !== undefined ? { mute: a.mute } : {}) });
       case 'wait': await sleep(a.ms); return { ok: true };
-      case 'reflex': { const m = a.rgb.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16)); const area = a.area && v ? [a.area[0] * v.k, a.area[1] * v.k, a.area[2] * v.k, a.area[3] * v.k].map(Math.round) : undefined; return this.req({ op: 'reflex', rgb: m, tol: a.tol, act: a.act, ms: a.secs * 1000, min: Math.round(36 * (v ? v.k * v.k : 1)), ...(area ? { area } : {}) }); }
+      case 'reflex': { const m = a.rgb.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16)); const area = a.area && v ? [a.area[0] * v.k, a.area[1] * v.k, a.area[2] * v.k, a.area[3] * v.k].map(Math.round) : await this.frontArea(); return this.req({ op: 'reflex', rgb: m, tol: a.tol, act: a.act, ms: a.secs * 1000, min: Math.round(36 * (v ? v.k * v.k : 1)), ...(area ? { area } : {}) }); }
       default: throw Object.assign(new Error('unknown action ' + a.op), { known: true });
     }
   }
+  // A rule for a colour is meant for the window they are looking at. Without this, a wallpaper of the same blue gets the clicks.
+  async frontArea() { const f = await this.link.request({ op: 'front' }, 1500).catch(() => null), v = this.view; return f && f.ok && f.ww > 60 && f.wh > 60 && v ? [f.wx - v.ox, f.wy - v.oy, f.ww, f.wh] : undefined; }
   settle({ quiet = 90, max = 2500, after = 220, cells = 2 } = {}) { return this.link.request({ op: 'settle', quiet, max, after, cells }, max + 2000).catch(() => null); }
   zoom(v, b) { return this.link.request({ op: 'shot', w: 1100, h: 800, q: 0.8, crop: b.map((n) => Math.round(n * v.k)) }).then((r) => (r.ok ? r.img : null)); }
   cancel() { return this.link.request({ op: 'cancel' }).catch(() => {}); }

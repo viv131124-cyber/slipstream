@@ -35,7 +35,7 @@ static std::mutex g_sigM; static Sig g_sigNow, g_sigBefore; static double g_befo
 static void beforeAct() { std::lock_guard<std::mutex> l(g_sigM); g_sigBefore = g_sigNow; g_beforeT = nowMs(); }
 
 // Which window is in front: known at once, long before the list of what is in it.
-static void front(W& w, HWND f) { Win d = describe(f); w.k("title").v(d.title).k("exe").v(d.exe).k("cls").v(d.cls).k("hwnd").v((long long)(intptr_t)f).k("wx").v(d.r.left).k("wy").v(d.r.top).k("ww").v(d.r.right - d.r.left).k("wh").v(d.r.bottom - d.r.top).k("admin").v(isElevated(d.pid)); }
+static void front(W& w, HWND f) { Win d = describe(f); w.k("title").v(d.title).k("exe").v(d.exe).k("cls").v(d.cls).k("hwnd").v((long long)(intptr_t)f).k("wx").v(d.r.left).k("wy").v(d.r.top).k("ww").v(d.r.right - d.r.left).k("wh").v(d.r.bottom - d.r.top).k("admin").v(isElevated(d.pid)).k("lazy").v(webInside(f)); }
 
 // --- eyes: capture, "has the screen settled", reflexes
 struct Eye {

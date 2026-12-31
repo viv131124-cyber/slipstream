@@ -42,6 +42,8 @@ inline bool isAppWindow(HWND h) {
   if (!IsWindowVisible(h) || isOwn(h)) return false; LONG ex = GetWindowLongW(h, GWL_EXSTYLE); if ((ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW)) return false; if (GetWindow(h, GW_OWNER) && !(ex & WS_EX_APPWINDOW)) return false; if (GetWindowTextLengthW(h) == 0) return false;
   int cl = 0; if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cl, sizeof cl)) && cl) return false; wchar_t c[64] = L""; GetClassNameW(h, c, 64); return wcscmp(c, L"Progman") && wcscmp(c, L"WorkerW") && wcscmp(c, L"Shell_TrayWnd");
 }
+// Browsers, and apps that are made of web pages, only build the list of what is on a page after somebody has asked for it.
+inline bool webInside(HWND h) { wchar_t c[64] = L""; GetClassNameW(h, c, 64); if (!wcsncmp(c, L"Chrome_WidgetWin", 16) || !wcsncmp(c, L"Mozilla", 7)) return true; bool f = false; EnumChildWindows(h, [](HWND k, LPARAM p) -> BOOL { wchar_t n[64] = L""; GetClassNameW(k, n, 64); if (wcsncmp(n, L"Chrome_", 7)) return TRUE; *(bool*)p = true; return FALSE; }, (LPARAM)&f); return f; }
 inline Win describe(HWND h) { Win w; w.h = h; wchar_t b[512] = L""; GetWindowTextW(h, b, 512); w.title = u8(b); GetClassNameW(h, b, 512); w.cls = u8(b); w.pid = 0; GetWindowThreadProcessId(h, &w.pid); w.exe = exeOf(w.pid); w.r = frameOf(h); w.min = IsIconic(h); w.max = IsZoomed(h); return w; }
 inline std::vector<Win> listWindows() { std::vector<Win> v; EnumWindows([](HWND h, LPARAM lp) -> BOOL { if (isAppWindow(h)) ((std::vector<Win>*)lp)->push_back(describe(h)); return TRUE; }, (LPARAM)&v); return v; }
 // The window the person is working in, looking through our own overlay.
