@@ -32,13 +32,18 @@
     Push $1
     Push $2
     System::Call 'user32::GetWindowLong(p r0, i -16) i.r1'
-    IntOp $1 $1 & 0xFFFFFFE0
+    IntOp $1 $1 & 0xFF7FEFE0
     System::Call 'user32::SetWindowLong(p r0, i -16, i r1)'
+    System::Call 'user32::GetWindowLong(p r0, i -20) i.r1'
+    IntOp $1 $1 & 0xFFFDFDFF ; Windows draws the line as a sunken edge around nothing
+    System::Call 'user32::SetWindowLong(p r0, i -20, i r1)'
     System::Call '*(i, i, i, i) p.r1'
-    System::Call 'user32::GetClientRect(p r0, p r1)'
-    System::Call '*$1(i, i, i .r2, i)'
+    System::Call 'user32::GetWindowRect(p r0, p r1)'
+    System::Call '*$1(i .r2, i, i .s, i)'
     System::Free $1
-    System::Call 'user32::SetWindowPos(p r0, p 0, i 0, i 0, i r2, i 1, i 0x16)'
+    Pop $1
+    IntOp $2 $1 - $2
+    System::Call 'user32::SetWindowPos(p r0, p 0, i 0, i 0, i r2, i 1, i 0x36)'
     SetCtlColors $0 "" 2A3166
     Pop $2
     Pop $1
@@ -115,7 +120,17 @@
     Push $R0
     Push $R1
     Push $R2
-    FindWindow $1 "#32770" "" $HWNDPARENT
+    ; the page before this one may still be there: the new one is the one that cannot be seen yet
+    StrCpy $2 0
+    StrCpy $1 0
+    page:
+      FindWindow $2 "#32770" "" $HWNDPARENT $2
+      IntCmp $2 0 found
+      StrCpy $1 $2
+      System::Call 'user32::GetWindowLong(p r2, i -16) i.r4'
+      IntOp $4 $4 & 0x10000000
+      IntCmp $4 0 found page page
+    found:
     SetCtlColors $1 ECEEF8 0B0E24
     System::Call 'user32::GetDpiForWindow(p $HWNDPARENT) i.R0'
     IntCmp $R0 96 +2 0 +2
@@ -161,6 +176,7 @@
       Push $2
       Call ${UN}slipDark
       IntCmp $4 1 next next
+      SetCtlColors $2 ECEEF8 0B0E24
       ; a box, a circle or a frame: Windows writes its words in black, so they are written next to it instead
       System::Call '*(i, i, i, i) p.r5'
       System::Call 'user32::GetWindowRect(p r2, p r5)'
@@ -171,6 +187,18 @@
       IntOp $9 $9 - $7
       System::Call 'user32::GetWindowText(p r2, t .r3, i 1024)'
       StrCmp $3 "" next
+      ; the & only marks the key for it
+      StrCpy $0 0
+      amp:
+        StrCpy $R2 $3 1 $0
+        StrCmp $R2 "" plain
+        IntOp $0 $0 + 1
+        StrCmp $R2 "&" 0 amp
+        IntOp $R2 $0 - 1
+        StrCpy $R2 $3 $R2
+        StrCpy $3 $3 "" $0
+        StrCpy $3 "$R2$3"
+      plain:
       IntCmp $4 7 frame
       System::Call 'user32::SetWindowPos(p r2, p 0, i 0, i 0, i R1, i r9, i 0x16)'
       IntOp $6 $6 + $R1
