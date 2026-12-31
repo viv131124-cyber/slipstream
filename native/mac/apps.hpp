@@ -131,8 +131,11 @@ inline bool inTheWay(int n, POINT p, Win& now, uint32_t& meant, pid_t& whose) {
   for (auto& x : t.v) if (x.id == w->id) { /* it was there already: but was it in front of what they saw? */ const Win* then = first(); if (!then || then->id == w->id) return false; bool still = false; for (auto& y : v) if (y.id == then->id && inside(y.r, p)) still = true; if (!still) return false; now = *w; meant = then->id; whose = then->pid; return true; }
   if (w->pid == t.pid && (w->layer != 0 || w->title.empty())) return false;  /* its own menu, list or small window */ if (w->pid == g_us) { now = *w; } now = *w; meant = t.front; whose = t.pid; const Win* then = first(); if (then && then->pid != t.pid && then->layer == 0) { meant = then->id; whose = then->pid; } return true;
 }
+// Our own layer takes clicks while the mouse is on something of ours. The app makes it let go before every click of ours, but macOS does that a moment later: so macOS itself is asked who would get this one.
+inline bool pastOurs(POINT p) { for (int k = 0; k < 80 && !stopped(); k++) { const uint32_t id = hitAt(p); if (!id || pidOfWindow(id) != g_us) return true; bool layer = false; for (auto& w : rawWindows()) if (w.id == id) layer = w.layer > 0; if (!layer) return true; waitMs(5); } return false; }
 // Clears the way for a click. Says what is in it if that did not work.
 inline std::string clearWay(int n, POINT p) {
+  if (!pastOurs(p)) return stopped() ? "cancelled" : "covered: Slipstream";
   Win over; uint32_t meant; pid_t whose; if (!inTheWay(n, p, over, meant, whose)) return ""; if (meant && toFront(meant, whose)) for (int k = 0; k < 40 && !stopped(); k++) { if (!inTheWay(n, p, over, meant, whose)) return ""; waitMs(6); } if (stopped()) return "cancelled"; return "covered: " + (over.title.empty() ? tidyName(over.exe) : over.title);
 }
 // Text and keys for the window that was clicked into. Another one may have come up since; right after a click it can take a moment until the right one has the keyboard.
