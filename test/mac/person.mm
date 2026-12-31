@@ -9,12 +9,12 @@
 #include <unistd.h>
 #include <vector>
 
-@interface Pad : NSView { @public int clicks; NSMutableString* text; } @end
+@interface Pad : NSView { @public int clicks, slow; NSMutableString* text; } @end
 @implementation Pad
 - (BOOL)acceptsFirstResponder { return YES; } - (BOOL)acceptsFirstMouse:(NSEvent*)e { return YES; }
 - (void)tell { self.window.title = [NSString stringWithFormat:@"stray %d [%@]", clicks, text]; std::cout << self.window.title.UTF8String << std::endl; }
 - (void)mouseDown:(NSEvent*)e { clicks++; [self tell]; } - (void)rightMouseDown:(NSEvent*)e { clicks++; [self tell]; }
-- (void)keyDown:(NSEvent*)e { [text appendString:e.characters ?: @""]; [self tell]; }
+- (void)keyDown:(NSEvent*)e { if (slow > 0) { usleep(slow * 1000); slow = 0; } [text appendString:e.characters ?: @""]; [self tell]; }
 - (void)drawRect:(NSRect)r { [NSColor.systemOrangeColor setFill]; NSRectFill(r); }
 @end
 
@@ -32,7 +32,7 @@ static std::string question(const std::string& who, const std::string& button) {
 int main(int argc, char** argv) {
   @autoreleasepool {
     if (argc > 1 && std::string(argv[1]) == "stray") {
-      const std::string how = argc > 2 ? argv[2] : ""; const bool top = how == "top"; const int hang = how == "hang" && argc > 3 ? atoi(argv[3]) : -1;  /* hang: a smaller window that reaches down behind the Dock, with so much of it to be seen above it */ [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]; NSRect s = NSScreen.mainScreen.frame; NSWindow* w = [[NSWindow alloc] initWithContentRect:hang < 0 ? NSMakeRect(20, s.size.height - 700, 900, 620) : NSMakeRect((s.size.width - 260) / 2, 200, 260, 420) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; Pad* p = [[Pad alloc] initWithFrame:NSMakeRect(0, 0, hang < 0 ? 900 : 260, hang < 0 ? 620 : 420)]; p->text = [NSMutableString new]; w.contentView = p; w.releasedWhenClosed = NO; if (top) w.level = NSFloatingWindowLevel; [w makeKeyAndOrderFront:nil]; if (hang >= 0) [w setFrameOrigin:NSMakePoint((s.size.width - 260) / 2, NSScreen.mainScreen.visibleFrame.origin.y + hang - 420)]; [w makeFirstResponder:p]; [p tell]; [NSApp activateIgnoringOtherApps:YES]; [NSApp run]; return 0;
+      const std::string how = argc > 2 ? argv[2] : ""; const bool top = how == "top"; const int hang = how == "hang" && argc > 3 ? atoi(argv[3]) : -1;  /* hang: a smaller window that reaches down behind the Dock, with so much of it to be seen above it */ [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]; NSRect s = NSScreen.mainScreen.frame; NSWindow* w = [[NSWindow alloc] initWithContentRect:hang < 0 ? NSMakeRect(20, s.size.height - 700, 900, 620) : NSMakeRect((s.size.width - 260) / 2, 200, 260, 420) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; Pad* p = [[Pad alloc] initWithFrame:NSMakeRect(0, 0, hang < 0 ? 900 : 260, hang < 0 ? 620 : 420)]; p->text = [NSMutableString new]; p->slow = how == "slow" && argc > 3 ? atoi(argv[3]) : 0;  /* slow: at the first letter it stands still for so many milliseconds */ w.contentView = p; w.releasedWhenClosed = NO; if (top) w.level = NSFloatingWindowLevel; [w makeKeyAndOrderFront:nil]; if (hang >= 0) [w setFrameOrigin:NSMakePoint((s.size.width - 260) / 2, NSScreen.mainScreen.visibleFrame.origin.y + hang - 420)]; [w makeFirstResponder:p]; [p tell]; [NSApp activateIgnoringOtherApps:YES]; [NSApp run]; return 0;
     }
     static const std::map<std::string, CGKeyCode> codes = {{"esc", 53}, {"tab", 48}, {"space", 49}, {"enter", 36}, {"a", 0}, {"s", 1}, {"n", 45}, {"w", 13}, {"q", 12}, {"x", 7}, {"v", 9}, {"f", 3}, {"left", 123}, {"right", 124}, {"cmd", 55}, {"shift", 56}, {"alt", 58}, {"ctrl", 59}}; static const std::map<std::string, CGEventFlags> mods = {{"cmd", kCGEventFlagMaskCommand}, {"shift", kCGEventFlagMaskShift}, {"alt", kCGEventFlagMaskAlternate}, {"ctrl", kCGEventFlagMaskControl}};
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState); auto key = [&](const std::string& k, bool down, CGEventFlags f) { auto i = codes.find(k); if (i == codes.end()) return; CGEventRef e = CGEventCreateKeyboardEvent(src, i->second, down); if (mods.count(k)) CGEventSetType(e, kCGEventFlagsChanged); CGEventSetFlags(e, f); send(e); usleep(6000); };
