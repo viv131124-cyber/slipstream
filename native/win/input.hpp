@@ -107,10 +107,15 @@ inline std::string typeText(const std::string& t, double cps, const Box& b) {
 // The new Notepad gets to a key late, sometimes long after it was pressed. Let go of Ctrl before that, and Ctrl+A only writes an "a"; hand over text before that, and the key acts on the new text.
 // So the key stays down until something has come of it: the cursor has moved, something else is selected, or the text is longer or shorter. Some keys change none of this (Ctrl+S), so it does not wait for ever.
 struct Mark { DWORD_PTR sel = 0, len = 0; explicit Mark(HWND h) { SendMessageTimeoutW(h, EM_GETSEL, 0, 0, SMTO_ABORTIFHUNG, 300, &sel); SendMessageTimeoutW(h, WM_GETTEXTLENGTH, 0, 0, SMTO_ABORTIFHUNG, 300, &len); } bool operator==(const Mark& o) const { return sel == o.sel && len == o.len; } };
+// Will this key change one of these for certain? Then it is waited for, however long a slow PC takes. For the others a short wait has to do.
+inline bool mustShow(const std::string& combo, const Mark& m) {
+  const DWORD a = LOWORD((DWORD)m.sel), b = HIWORD((DWORD)m.sel); const bool some = a != b; if (combo == "ctrl+a") return m.len > 0 && !(a == 0 && b > 0); if (combo == "backspace") return some || a > 0; if (combo == "delete" || combo == "left" || combo == "right") return some;
+  return combo == "enter" || combo == "shift+enter" || combo == "space" || combo == "tab" || (combo.size() == 1 && isalnum((unsigned char)combo[0]));
+}
 inline std::string pressKeys(const std::string& combo, int repeat) {
-  for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; } const Box b = boxNow(); const bool late = isNewNotepad(b); const double hold = takesBursts(b) ? 8 : 26; double most = 120;
+  for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; } const Box b = boxNow(); const bool late = isNewNotepad(b); const double hold = takesBursts(b) ? 8 : 26; double most = 120; bool deaf = false;
   for (int r = 0; r < std::max(1, std::min(100, repeat)); r++) {
-    if (stopped()) return "cancelled"; if (late) { const Mark was(b.h); Held h(combo); double t = nowMs(); bool seen = false; while (!stopped() && nowMs() - t < most && !(seen = !(Mark(b.h) == was))) waitMs(2); if (!seen) most = 30; continue; }
+    if (stopped()) return "cancelled"; if (late) { const Mark was(b.h); const bool sure = !deaf && mustShow(combo, was); Held h(combo); double t = nowMs(); bool seen = false; while (!stopped() && nowMs() - t < (sure ? 1500 : most) && !(seen = !(Mark(b.h) == was))) waitMs(2); if (!seen) { most = 30; deaf = true; } continue; }
     { Held h(combo); if (h.k.size() > 1) waitMs(hold); } if (r + 1 < repeat) waitMs(8);
   }
   return "";

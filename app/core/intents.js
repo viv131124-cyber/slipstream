@@ -98,11 +98,24 @@ function more(text, ctx) {
   return null;
 }
 
+// "Open Notepad and type hello" is what everybody tries first. In the middle of a sentence "type" is often heard as "tight" or "tide", "open" as "oken" and "notepad and" as "note padent";
+// and when Notepad was opened before the word was quite over, a piece of it is left in front: "pad and type hello". Only right after something was opened, so that other sentences stay as they are.
+const TYPE = '(?:type|tight|tite|tipe|tyke|taip|tide(?! (?:times?|tables?|charts?|pods?)\\b)|(?:tie|tied|typed|types|title)(?! (?:the|my|our|a|an|it|this|that|these|up|to|for|is|and|out|him|her|them|your)\\b))', AND_TYPE = new RegExp(`\\b(and|then)([\\s,]+)${TYPE}(?=[\\s,:]+\\S)`, 'i'), ONLY_TYPE = new RegExp(`^(?:and|then)[\\s,]+${TYPE}[\\s,:]`, 'i');
+const OPENS = /^\W*(?:(?:okay|ok|so|now|please|can you|could you|would you)\b\W*)*(?:open|launch|start|go to|switch to)\b/i;
+function mend(t, ctx) {
+  let s = t.replace(/\bnote ?(?:padd?(?:ent|on|en|in|ing|ed|and|ant)|pattern|patent)\b(?=[\s,]+(?:type|tight|tite|tide)\b)/i, 'Notepad and');
+  const o = s.match(/^(\w{3,5})([\s,]+)([\s\S]+)$/); if (o && !/^open$/i.test(o[1]) && dist(o[1].toLowerCase(), 'open', 1) <= 1) { const p = named(o[3].split(/[\s,]+(?:and|then)\b/i)[0], ctx); if (p && p.kind === 'app') s = 'open' + o[2] + o[3]; }
+  const opens = OPENS.test(s), fresh = !!ctx.last && ctx.last.age < 6000; if (!opens && !fresh) return s;
+  if (!opens) { const q = s.match(/^(\w{1,6})[\s,.]+([\s\S]+)$/); if (q && ONLY_TYPE.test(q[2]) && !clause(q[1], ctx)) s = q[2]; }
+  return s.replace(AND_TYPE, '$1$2type');
+}
+
 function parse(text, ctx = {}) {
   let rest = text.trim(); const steps = []; if (!rest) return { steps, rest: '', done: true };
   if (ctx.confirming) { const t = norm(strip(rest)) || norm(rest), r = norm(rest); if (NO.has(r) || NO.has(t)) return { steps: [{ op: 'answer', yes: false, pace: 'eager', label: 'No' }], rest: '', done: true }; if (YES.has(r) || YES.has(t)) return { steps: [{ op: 'answer', yes: true, pace: 'normal', label: 'Yes' }], rest: '', done: true }; }
   const late = more(rest, ctx); if (late) return { steps: [late], rest: '', done: true };
   if (REDO.test(rest)) rest = rest.replace(REDO, '');  /* "No, look for my messages in WhatsApp" */
+  rest = mend(rest, ctx);
   // "left, left, down": quick runs of one-word commands without a breath in between
   const run = norm(rest).split(' '); if (run.length > 1 && run.length <= 12 && run.every((w) => PH[w] && PH[w].again)) return { steps: run.map((w) => ({ ...PH[w], pace: 'eager', words: 1 })), rest: '', done: true };
   if (ctx.last && !ctx.in && !NOLOOK.test(ctx.last.key) && ctx.last.age < (/^(?:and|then|and then|also)\b/i.test(rest) ? 9000 : 5000)) ctx = { ...ctx, in: ctx.last, weak: true };  /* "open Spotify" ... "and search for lofi" */
