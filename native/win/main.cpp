@@ -155,7 +155,7 @@ static void actRun(Json& j) {
   else if (op == "boost") { for (auto& x : j["pids"].a) { HANDLE p = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)x.i()); if (p) { fullSpeed(p, j["on"].yes()); CloseHandle(p); } } }
   else if (op == "pointer") { POINT p; GetCursorPos(&p); w.k("x").v(p.x).k("y").v(p.y); }
   else if (op == "bar") { HWND h = (HWND)(intptr_t)(long long)j["hwnd"].num(); if (j["take"].yes() && isOwn(h)) toFront(h); w.k("front").v(GetForegroundWindow() == h); }  // does our own typing bar really have the keyboard? Windows does not always hand it over to a program that asks for it
-  else if (op == "own") { int i = 0; for (auto& s : g_ownWindows) s = nullptr; for (auto& h : j["hwnds"].a) if (i < 16) g_ownWindows[i++] = (HWND)(intptr_t)(long long)h.num(); }
+  else if (op == "own") { int i = 0; for (auto& s : g_ownWindows) s = nullptr; for (auto& h : j["hwnds"].a) if (i < 16) g_ownWindows[i++] = (HWND)(intptr_t)(long long)h.num(); std::vector<RECT> v; for (auto& b : j["boxes"].a) v.push_back({b.at(0).i(), b.at(1).i(), b.at(0).i() + b.at(2).i(), b.at(1).i() + b.at(3).i()}); std::lock_guard<std::mutex> l(g_boxM); g_boxes = v; }
   else err = "unknown action: " + op;
   if (!err.empty()) return fail(id, err); w.k("ms").v(nowMs() - t0); reply(id, w);
 }

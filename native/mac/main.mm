@@ -138,7 +138,7 @@ static void actRun(Json& j) {
   else if (op == "boost") {}
   else if (op == "pointer") { POINT p = pointer(); w.k("x").v(p.x).k("y").v(p.y); }
   else if (op == "bar") { if (j.has("on")) g_barKeys = j["on"].yes(); const pid_t k = keyPid(); auto f = k ? CF<CFTypeRef>() : axGet(Focus::all(), kAXFocusedUIElementAttribute); w.k("front").v(k ? k == g_us : isEl(f.p) && pidOf((AXUIElementRef)f.p) == g_us); }  // the keyboard is in our own typing bar: what they type there does not stop anything
-  else if (op == "own") { std::vector<RECT> v; for (auto& b : j["boxes"].a) v.push_back({b.at(0).i(), b.at(1).i(), b.at(0).i() + b.at(2).i(), b.at(1).i() + b.at(3).i()}); { std::lock_guard<std::mutex> l(g_boxM); g_boxes = v; } w.k("takes").v((bool)g_watch.up); }  // whether clicks on them are taken out and told to the app
+  else if (op == "own") { std::vector<RECT> v; for (auto& b : j["boxes"].a) v.push_back({b.at(0).i(), b.at(1).i(), b.at(0).i() + b.at(2).i(), b.at(1).i() + b.at(3).i()}); std::lock_guard<std::mutex> l(g_boxM); g_boxes = v; }
   else err = "unknown action: " + op;
   if (!err.empty()) return fail(id, err); w.k("ms").v(nowMs() - t0); reply(id, w);
 }

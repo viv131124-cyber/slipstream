@@ -11,7 +11,7 @@ inline bool overUs(POINT p) { std::lock_guard<std::mutex> l(g_boxM); for (auto& 
 inline bool isOurs(POINT p) { if (overUs(p)) return true; const uint32_t id = hitAt(p); return id && pidOfWindow(id) == g_us; }
 
 struct Watch {
-  std::thread th; CFRunLoopRef loop = nullptr; CFMachPortRef tap = nullptr, out = nullptr; std::atomic<bool> up{false}, over{false}; POINT last{-1, -1}; bool had = false; double moved = 0, movedT = 0, lastEsc = 0; bool tabDown = false, escDown = false; int held = 0;  /* the buttons that went down on something of ours */
+  std::thread th; CFRunLoopRef loop = nullptr; CFMachPortRef tap = nullptr, out = nullptr; std::atomic<bool> up{false}, over{false}; POINT last{-1, -1}; bool had = false; double moved = 0, movedT = 0, lastEsc = 0; bool tabDown = false, escDown = false; int held = 0; double dragT = 0;  /* the buttons that went down on something of ours */
 
   void user(const char* kind) {
     const double t = nowMs(); g_lastUser = t; if (!g_agentBusy) return; stopAll(); g_agentBusy = false;  // stop at once, here, without waiting for the app
@@ -21,7 +21,7 @@ struct Watch {
   CGEventRef on(CGEventType t, CGEventRef e) {
     if (t == kCGEventTapDisabledByTimeout || t == kCGEventTapDisabledByUserInput) { if (tap) CGEventTapEnable(tap, true); return e; } const bool ours = ourMark(CGEventGetIntegerValueField(e, kCGEventSourceUserData)); const CGPoint c = CGEventGetLocation(e); const POINT p{(LONG)std::lround(c.x), (LONG)std::lround(c.y)};
     if (!ours && held) switch (t) {  // the rest of a press that began on something of ours
-      case kCGEventLeftMouseDragged: if (held & 1) press("drag", p, e); [[fallthrough]]; case kCGEventRightMouseDragged: case kCGEventOtherMouseDragged: CGEventSetType(e, kCGEventMouseMoved); return e;  // for everybody else the mouse only moves
+      case kCGEventLeftMouseDragged: if ((held & 1) && nowMs() - dragT >= 8) { dragT = nowMs(); press("drag", p, e); } [[fallthrough]]; case kCGEventRightMouseDragged: case kCGEventOtherMouseDragged: CGEventSetType(e, kCGEventMouseMoved); return e;  // for everybody else the mouse only moves
       case kCGEventMouseMoved: if (held & 1) press("up", p, e); held = 0; break;  // no button is down any more: its release was missed
       case kCGEventLeftMouseUp: if (held & 1) { held &= ~1; press("up", p, e); return nullptr; } break; case kCGEventRightMouseUp: if (held & 2) { held &= ~2; return nullptr; } break; case kCGEventOtherMouseUp: if (held & 4) { held &= ~4; return nullptr; } break; default: break;
     }
