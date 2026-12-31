@@ -6,7 +6,7 @@
 #include <map>
 #include <set>
 
-struct Elem { int id = 0; std::string role, name, value, extra; RECT r{}; bool enabled = true, focused = false, offscreen = false; bool canInvoke = false, canToggle = false, canValue = false, canSelect = false, canExpand = false; int state = -1; };
+struct Elem { int id = 0; std::string role, name, value, extra; RECT r{}; bool enabled = true, focused = false, offscreen = false, taskbar = false; bool canInvoke = false, canToggle = false, canValue = false, canSelect = false, canExpand = false; int state = -1; };
 
 inline const char* roleName(CONTROLTYPEID t) {
   switch (t) {
@@ -83,7 +83,7 @@ struct Uia {
     const size_t room = max > 80 ? 40 : 0; auto read1 = [&](HWND h, size_t upTo, bool tx) { Com<IUIAutomationElement> el; if (FAILED(a->ElementFromHandle(h, el.out()))) return; RECT c; GetWindowRect(h, &c); collect(el.p, cond.p, c, upTo, false); if (tx) collect(el.p, textCond.p, c, upTo + 80, true); };
     for (HWND h : roots) read1(h, max - room, texts); if (w) read1(w, max - room, texts);
     HWND tb = FindWindowW(L"Shell_TrayWnd", nullptr); if (tb && tb != w && room && IsWindowVisible(tb)) {
-      if (barWin != tb || barFor != w || nowMs() - barT > 4000) { dropBar(); size_t from = last.size(); read1(tb, from + room, false); for (size_t i = from; i < last.size(); i++) { bar.push_back(last[i]); kept[i]->AddRef(); barKept.push_back(kept[i]); } barWin = tb; barFor = w; barT = nowMs(); }
+      if (barWin != tb || barFor != w || nowMs() - barT > 4000) { dropBar(); size_t from = last.size(); read1(tb, from + room, false); for (size_t i = from; i < last.size(); i++) { last[i].taskbar = true; bar.push_back(last[i]); kept[i]->AddRef(); barKept.push_back(kept[i]); } barWin = tb; barFor = w; barT = nowMs(); }
       else for (size_t i = 0; i < bar.size(); i++) { Elem o = bar[i]; o.id = (int)last.size() + 1; last.push_back(o); barKept[i]->AddRef(); kept.push_back(barKept[i]); } }
     lastT = nowMs(); return last;
   }
@@ -111,6 +111,14 @@ struct Focus {
     GUITHREADINFO g{}; g.cbSize = sizeof g; if (GetGUIThreadInfo(GetWindowThreadProcessId(GetForegroundWindow(), nullptr), &g) && g.hwndFocus) { wchar_t c[32] = L""; GetClassNameW(g.hwndFocus, c, 32); if (!_wcsicmp(c, L"Edit")) return (GetWindowLongW(g.hwndFocus, GWL_STYLE) & ES_PASSWORD) != 0; }  // classic boxes can be asked directly
     for (int k = 0; a && k < 2; k++) { Com<IUIAutomationElement> f; if (FAILED(a->GetFocusedElement(f.out())) || !f) continue; BOOL pw = FALSE; if (SUCCEEDED(f->get_CurrentIsPassword(&pw))) return pw; } return false;
   }
+  // Is the keyboard in something that takes text? Classic boxes, and everything that says it holds text.
+  bool writable() {
+    HWND fg = GetForegroundWindow(); if (!fg || isOwn(fg)) return false; GUITHREADINFO g{}; g.cbSize = sizeof g; if (GetGUIThreadInfo(GetWindowThreadProcessId(fg, nullptr), &g) && g.hwndFocus) { wchar_t c[64] = L""; GetClassNameW(g.hwndFocus, c, 64); if (!_wcsicmp(c, L"Edit") || !_wcsnicmp(c, L"RichEdit", 8)) return true; }
+    Com<IUIAutomationElement> f; if (!a || FAILED(a->GetFocusedElement(f.out())) || !f) return false; CONTROLTYPEID t = 0; f->get_CurrentControlType(&t); if (t == UIA_EditControlTypeId || t == UIA_DocumentControlTypeId) return true;
+    VARIANT v; VariantInit(&v); bool y = SUCCEEDED(f->GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId, &v)) && v.vt == VT_BOOL && v.boolVal; VariantClear(&v); return y;
+  }
+  // A program that has just been opened shows its window before it can take any text. Waits for that, so that the first letters are not lost; programs that never say so get them after `most` ms.
+  void ready(double most) { double t0 = nowMs(); while (!stopped() && !writable() && nowMs() - t0 < most) waitMs(20); }
   // What is at this point? The innermost thing there may only be the words on a button, so it looks at what is around it too.
   bool at(POINT p, Elem& o) {
     Com<IUIAutomationElement> e; if (!a || FAILED(a->ElementFromPoint(p, e.out())) || !e) return false; Com<IUIAutomationTreeWalker> w; a->get_ControlViewWalker(w.out()); IUIAutomationElement* c = e.p; c->AddRef(); bool got = false;
@@ -126,5 +134,5 @@ struct Focus {
 
 inline std::string elemJson(const Elem& e) {
   W w; w.k("i").v(e.id).k("r").v(e.role).k("n").v(e.name).k("x").v(e.r.left).k("y").v(e.r.top).k("w").v(e.r.right - e.r.left).k("h").v(e.r.bottom - e.r.top);
-  if (!e.value.empty()) w.k("v").v(e.value); if (!e.extra.empty()) w.k("e").v(e.extra); if (!e.enabled) w.k("off").v(true); if (e.focused) w.k("f").v(true); if (e.state >= 0) w.k("s").v(e.state); return w.done();
+  if (!e.value.empty()) w.k("v").v(e.value); if (!e.extra.empty()) w.k("e").v(e.extra); if (!e.enabled) w.k("off").v(true); if (e.focused) w.k("f").v(true); if (e.taskbar) w.k("tb").v(true); if (e.state >= 0) w.k("s").v(e.state); return w.done();
 }

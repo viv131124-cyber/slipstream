@@ -3,6 +3,9 @@
 const { EventEmitter } = require('events'); const { Voice } = require('./voice'); const { parse } = require('./intents'); const { guard, runs, sameThing } = require('./guard'); const { turnText } = require('./prompt'); const { norm } = require('./words'); const { named } = require('./where'); const { sleep } = require('./hands');
 const SETTLE = { open: { quiet: 170, after: 1200, max: 6000, cells: 60 }, launch: { quiet: 170, after: 1500, max: 6000, cells: 60 }, place: { quiet: 170, after: 1500, max: 6000, cells: 60 }, click: { quiet: 80, after: 260, max: 2500 }, find: { quiet: 90, after: 500, max: 3500 }, keys: { quiet: 70, after: 200, max: 2000 }, type: { quiet: 45, after: 90, max: 700 }, fill: { quiet: 45, after: 90, max: 700 }, scroll: { quiet: 70, after: 160, max: 1200 }, win: { quiet: 120, after: 300, max: 1500 }, drag: { quiet: 80, after: 200, max: 1500 }, none: { quiet: 0, after: 0, max: 60 } };
 
+// "Click Compose", "press the blue button": about something that is on the screen.
+const POINT = /^\W*(?:(?:please|now|and|then|can you|could you)\s+)*(?:(?:double|right)[ -]?)?(?:click|press|tap|hit|select|choose|pick|tick|untick|check|uncheck|push)\b(?=(?:\W+\S+){1,8}\W*$)/i;
+
 class Engine extends EventEmitter {
   constructor({ hands, brain, ui, settings = {}, log = () => {}, listen = {} }) {
     super(); Object.assign(this, { hands, brain, ui, settings, log, listen }); this.on_ = false; this.mode = null; this.cand = null; this.gen = 0; this.run = null; this.did = []; this.fast = Promise.resolve(); this.asking = null; this.lastSaid = ''; this.title = ''; this.turns = 0; this.times = []; this.taskT = 0; this.lastStep = 'none'; this.pendingFix = ''; this.noes = [];
@@ -35,7 +38,7 @@ class Engine extends EventEmitter {
   }
 
   // --- the instant layer
-  quick(f) { this.fast = this.fast.then(f).catch((e) => { this.log('instant', e.message); if (e.known || /password/.test(e.message)) this.oops(e); }); return this.fast; }
+  quick(f) { this.left = (this.left || 0) + 1; this.fast = this.fast.then(f).catch((e) => { this.log('instant', e.message); if (e.known || /password/.test(e.message)) this.oops(e); }).then(() => { if (!--this.left) this.emit('idle'); }); return this.fast; }
   oops(e) { this.ui('bubble', { id: 'note', text: /password/.test(e.message) ? 'That is a password box, so please type it yourself.' : cap(e.message) + '.', whole: true, brief: true }); }
   // What was looked for last, and where: "... in WhatsApp" may still follow, and "and search for ..." means the app that has just been opened.
   note(s, said) { const p = s.where || (/^(?:launch|open)$/.test(s.op) && s.name ? named(s.name, this.ctx()) : null); if (p && !/^(?:page|web)$/.test(p.kind)) this.last = { place: p, t: performance.now() }; this.before = s.seek || s.op === 'tell' ? { text: said, place: s.where || null, asked: s.op === 'tell' ? 'where' : s.op === 'find' && !s.text && s.where.kind !== 'page' ? 'what' : null, t: performance.now() } : null; }
@@ -56,9 +59,11 @@ class Engine extends EventEmitter {
 
   // --- typed requests
   typing(text) { clearTimeout(this.typeT); const t = text.trim(); this.typingNow = !!t; if (t) this.pause(); else this.resume(); if (this.cand && norm(this.cand.text) !== norm(t)) this.drop(); if (t.length < 8) return; this.typeT = setTimeout(() => { const p = parse(t, this.ctx()); if (p.rest) this.think(t, { hold: true }); }, 260); }
-  submit(text) {
-    clearTimeout(this.typeT); this.typingNow = false; const t = text.trim(); if (!t) return this.resume(); const p = parse(t, this.ctx()); if (this.asking && p.steps[0] && p.steps[0].op === 'answer') return this.answer(p.steps[0].yes);
-    for (const s of p.steps) { if (s.op === 'type') { this.quick(() => this.hands.do({ op: 'type', text: s.text })); this.did.push('typed the text'); continue; } this.fire(s, { text: t }); } if (p.rest) { if (!(this.cand && norm(this.cand.text) === norm(t))) this.think(t); this.release(t); } else this.resume(); }
+  async submit(text) {
+    clearTimeout(this.typeT); this.typingNow = false; const t = text.trim(), n = this.sent = (this.sent || 0) + 1; if (!t) return this.resume(); let p = parse(t, this.ctx());
+    if (p.rest && POINT.test(p.rest) && this.hands.coming()) { await this.hands.list().catch(() => {}); if (!this.on_ || n !== this.sent) return; p = parse(t, this.ctx()); }  /* "click Compose", typed before the list of what is on the screen has come: a moment of waiting is faster than asking the AI where it is */
+    if (this.asking && p.steps[0] && p.steps[0].op === 'answer') return this.answer(p.steps[0].yes);
+    for (const s of p.steps) { if (s.op === 'type') { this.quick(() => this.hands.do({ op: 'type', text: s.text })); this.did.push('typed the text'); continue; } this.fire(s, { text: t }); } if (p.rest) { if (!(this.cand && norm(this.cand.text) === norm(t))) this.think(t); this.release(t); } else { this.drop(); this.resume(); } }
 
   // --- the AI
   // Starts a request, possibly before the person has finished. Nothing is carried out until release().

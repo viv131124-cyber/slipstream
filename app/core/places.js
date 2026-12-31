@@ -19,7 +19,9 @@ const LOOK = {
 };
 // Where a person's own things are. The first one that is open, or else installed, is meant when they name none.
 const OWN = { messages: ['whatsapp', 'telegram', 'messenger', 'signal', 'discord', 'microsoft teams', 'slack', 'viber', 'wechat', 'skype', 'line', 'instagram', 'snapchat', 'phone link'], mail: ['gmail', 'outlook', 'thunderbird', 'proton mail', 'mail'], music: ['spotify', 'apple music', 'itunes', 'amazon music', 'tidal', 'deezer', 'youtube music', 'soundcloud'] };
+// What can be found where: after "open Opera", "search for my messages" does not mean Opera, but after "open Discord" it does mean Discord.
+const HOLDS = { messages: [...OWN.messages, ...OWN.mail, 'facebook', 'x', 'twitter', 'reddit', 'linkedin', 'tiktok', 'google chat', 'zoom'], mail: OWN.mail, music: [...OWN.music, 'youtube'], files: ['files', 'google drive', 'onedrive', 'dropbox', 'icloud', 'sharepoint', 'google docs', 'google sheets', 'google slides', 'google classroom', 'notion'] };
 // Shops with a site for every country: country -> the end of its address.
 const AMAZON = { AE: 'ae', AU: 'com.au', BE: 'com.be', BR: 'com.br', CA: 'ca', DE: 'de', EG: 'eg', ES: 'es', FR: 'fr', GB: 'co.uk', IE: 'ie', IN: 'in', IT: 'it', JP: 'co.jp', MX: 'com.mx', NL: 'nl', PL: 'pl', SA: 'sa', SE: 'se', SG: 'sg', TR: 'com.tr', ZA: 'co.za' };
 const local = (url, country) => (AMAZON[country] ? url.replace(/^(https:\/\/www\.amazon)\.com(?=\/|$)/, '$1.' + AMAZON[country]) : url);
-module.exports = { SITES, APPS, LOOK, OWN, local };
+module.exports = { SITES, APPS, LOOK, OWN, HOLDS, local };

@@ -1,5 +1,5 @@
 // "Search for my messages in WhatsApp": works out what to look for, and where. The place they name decides. Without one, their own things are looked for where they are kept, and only the rest on the web.
-const { named, own, inFront, isIn } = require('./where'); const { APPS, OWN } = require('./places');
+const { named, own, inFront, isIn } = require('./where'); const { APPS, OWN, HOLDS } = require('./places');
 
 const DET = "(?:(?:my|our|some|the|all|any|a|an|old|older|recent|new|latest|those|these|that|this|of) )*", CONN = "(?:from|with|to|about|by|called|named|titled|saying|that says?|that said|containing|mentioning|regarding|of|for|where|on)";
 const NOUNS = {
@@ -9,7 +9,7 @@ const NOUNS = {
 const KINDS = Object.entries(NOUNS).map(([k, [many, one]]) => [k, new RegExp(`^(?:${DET}(?:${many})|(?:my|our) (?:${one})|(?:a|an|the|that|this|some|any|one|another) (?:${one})(?=$))(?: (${CONN})\\b ?(.*))?$`, 'i'), new RegExp(`^${DET}(?:${one}) (${CONN})\\b ?(.*)$`, 'i')]);
 const THING = '(?:(?:text |chat |group |direct )?(?:messages?|chats?|conversations?)|texts|dms|e-?mails?|mails?|inbox|songs?|music|playlists?|podcasts?|videos?|files?|account|history|library)';
 const TANGLED = /\b(?:from|about|with|that|where|when|since|before|after|between|yesterday|today|last|this (?:week|month|morning|year)|sent|said|but|except|not)\b/i;
-const bare = (t) => t.trim().replace(/^(?:(?:my|the|a|an|our|some) )+(?=\S)/i, '');
+const bare = (t) => t.trim().replace(/^(?:(?:my|the|a|an|our|some) )+(?=\S)/i, '').replace(/^(?:my|the|our|some|all)(?: (?:my|our|the|of|own))*$/i, '');
 // What is left to look for once the words for the kind of thing are gone: "my messages from Andrew" -> Andrew. `tangled`: more to it than a search box can take.
 function topic(t) {
   let w = t.match(new RegExp(`^${DET}(.+?)(?:'s|s') (?:(?:text|voice) )?(?:messages?|chats?|texts?|conversations?|e-?mails?)$`, 'i')); if (w) return { kind: /mail/i.test(t) ? 'mail' : 'messages', text: w[1], by: 'from' };  /* "Andrew's messages" */
@@ -19,10 +19,12 @@ function topic(t) {
   const m = t.match(/^(?:my|our) (?:documents|downloads|photos|pictures|screenshots|pdfs|videos|spreadsheets|presentations)(?: (?:from|of|about|called|named) (.*))?$/i); if (m) return { kind: 'files', text: bare(m[1] || ''), tangled: TANGLED.test(m[1] || '') };
   w = t.match(/^(?:my|our) ((?:\S+ ){0,3}(?:homework|essays?|assignments?|coursework|projects?|reports?|worksheets?|slides|presentation|spreadsheet|resume|cv|certificates?|invoices?|receipts?|screenshot|recordings?|pdf|timetable))$/i); return w ? { kind: 'files', text: w[1] } : { kind: null, text: t };
 }
-const MINE = [['messages', /^(?:text )?(?:messages|chats|texts|dms|conversations)$/i], ['mail', /^(?:e-?mails?|mails?|inbox)$/i], ['music', /^(?:music|songs)$/i]];
-const at = (s) => { const p = named(s.replace(new RegExp(` ${THING}$`, 'i'), ''), at.ctx) || named(s, at.ctx); if (p) return p; const k = MINE.find(([, re]) => re.test(s)); return k ? own(k[0], at.ctx) || { kind: 'unknown', of: k[0] } : null; };
+// "my email", "my messages": not the name of an app, but whatever they keep these things in.
+const MINE = [['messages', /^(?:text )?(?:messages|chats|texts|dms|conversations)$/i], ['mail', /^(?:e-?mails?|e mails?|mails?|inbox|mailbox|e-?mail inbox)$/i], ['music', /^(?:music|songs)$/i]];
+const mine = (s) => { const t = s.trim().replace(/^(?:(?:my|our|the|your|an?|some|all) )+/i, ''), k = MINE.find(([, re]) => re.test(t)); return k ? own(k[0], at.ctx) || { kind: 'unknown', of: k[0] } : null; };
+const at = (s) => mine(s) || named(s.replace(new RegExp(` ${THING}$`, 'i'), ''), at.ctx) || named(s, at.ctx);
 // "WhatsApp for dinner", "my WhatsApp messages from mum"
-function placeFirst(r, loose) { const m = [...r.matchAll(/ (for|from|with|about|to find|that says?|called|by|on) /gi)]; for (const x of m) { const head = r.slice(0, x.index), h = head.match(new RegExp(`^((?:my|our|the) )?(.+?)( ${THING})?$`, 'i')); if (!h || !(loose || h[1] || h[3])) continue; const p = named(h[2], at.ctx); if (p && (p.kind !== 'web' || loose)) return { place: p, what: (h[3] ? h[3].trim() + ' ' + x[1] + ' ' : '') + r.slice(x.index + x[0].length) }; } return null; }
+function placeFirst(r, loose) { const m = [...r.matchAll(/ (for|from|with|about|to find|that says?|called|by|on) /gi)]; for (const x of m) { const head = r.slice(0, x.index), h = head.match(new RegExp(`^((?:my|our|the) )?(.+?)( ${THING})?$`, 'i')); if (!h || !(loose || h[1] || h[3])) continue; const g = mine(h[2]); if (g && !loose) continue; const p = g || named(h[2], at.ctx); if (p && (p.kind !== 'web' || loose)) return { place: p, what: (h[3] ? h[3].trim() + ' ' + x[1] + ' ' : '') + r.slice(x.index + x[0].length) }; } return null; }
 // "my messages in WhatsApp", "lofi on YouTube", "my messages in WhatsApp from mum"
 function placeLast(r) {
   const m = [...r.matchAll(/(?:^| )(?:in|on|inside|using|through|via|within|over on|over in) (?:the |my |our )?/gi)].reverse();
@@ -45,14 +47,15 @@ function look(said, ctx = {}) {
   at.ctx = ctx; let c = said.replace(/[’‘]/g, "'").replace(/[,!?;:"“”]+(?=\s|$)|\.+(?=\s|$)/g, '').replace(/\s+/g, ' ').trim().replace(LEAD, ''), inside = ctx.in || null, m;
   if (inside) c = c.replace(/^(?:and|then|can|an|in|hand|end|on) (?=(?:search|look|find)\b)/i, '');  /* what is left of "open WhatsApp and" */
   /* "in WhatsApp, search for mum", "use WhatsApp to look for mum" */
-  if ((m = c.match(/^(?:in|on|inside|using|with|use|go (?:to|on|in|into)|open) (.{1,30}?) (?:app )?(?:to |and |please |can you |you )?((?:search(?:ed)?|look|find)\b.*)$/i)) || (m = c.match(/^((?!(?:search|look|find|google|and|then)\b)\S+(?: \S+){0,2}) (search(?:ed)? for\b.*)$/i))) { const p = named(m[1], ctx); if (p && p.kind !== 'web') { inside = p; c = m[2].replace(/^searched/i, 'search'); } }
+  if ((m = c.match(/^(?:in|on|inside|using|with|use|go (?:to|on|in|into)|open) (.{1,30}?) (?:app )?(?:to |and |please |can you |you )?((?:search(?:ed)?|look|find)\b.*)$/i)) || (m = c.match(/^((?!(?:search|look|find|google|and|then)\b)\S+(?: \S+){0,2}) (search(?:ed)? for\b.*)$/i))) { const p = mine(m[1]) || named(m[1], ctx); if (p && p.kind !== 'web') { inside = p; c = m[2].replace(/^searched/i, 'search'); } }
   m = c.match(/^(search|google|look|find|hunt)(?: (?:me|us))?(?: (up|for|through|in|on|inside|over|around))?(?: (for))? (.+)$/i); if (!m) return null; const verb = m[1].toLowerCase(), prep = (m[2] || '').toLowerCase(); let r = m[4]; if (verb === 'look' && !prep || /^(?:it|that|this|for|up|at|them)$/i.test(r)) return null;
   const find = verb === 'find' || verb === 'look' && prep === 'in'; let hit = null; if (/^(?:in|on|inside|through|over|around)$/.test(prep)) { hit = placeFirst(r, true) || (at(r) ? { place: at(r), what: (r.match(new RegExp(THING + '$', 'i')) || [''])[0] } : null); if (!hit && prep !== 'through') return null; }
   if (!hit && (m = c.match(/^(?:search|look|find)(?: (?:on|in|through|around|up))? (?:this|the) (?:page|document|file|pdf|site|website|article|text|sheet|spreadsheet) for (.+)$/i))) return { op: 'find', where: { kind: 'page', key: 'page', name: 'this page' }, text: bare(m[1]), label: `Find ${bare(m[1])}`, pace: 'whole' };
   if (!hit) { const online = r.match(/^(.+?) (?:online|on the (?:web|internet)|on google)$/i); hit = online ? { place: { kind: 'web' }, what: online[1], last: true } : placeLast(r) || placeFirst(r, verb === 'search' && !prep); }
-  if (!hit) { const own_ = r.match(new RegExp(`^((?:my|our) )?(.+?)( ${THING})?$`, 'i')), p = own_ && (own_[1] || own_[3] || (verb === 'search' && !prep)) && named(own_[2], ctx); if (p && p.kind !== 'web') hit = { place: p, what: (own_[3] || '').trim(), last: true }; }
+  if (!hit) { const own_ = r.match(new RegExp(`^((?:my|our) )?(.+?)( ${THING})?$`, 'i')), p = own_ && (own_[1] || own_[3] || (verb === 'search' && !prep)) && (mine(own_[2]) || named(own_[2], ctx)); if (p && p.kind !== 'web') hit = { place: p, what: (own_[3] || '').trim(), last: true }; }
   /* "search for WhatsApp": with the app on this PC they want the app */
   if (!hit && !inside && verb !== 'google') { const p = named(r, ctx); if (p && p.kind === 'app' && (r.length > 5 || APPS[r.toLowerCase()])) return ctx.ai ? null : { op: 'launch', app: p.id, name: p.name, label: `Open ${p.name}`, pace: 'whole' }; }
+  if (inside && ctx.weak && inside === ctx.in) { const k = topic(r).kind; if (k && !HOLDS[k].includes(inside.key)) inside = null; }  /* the app they used a moment ago is meant, but not for things that are kept elsewhere */
   if (hit) return build(hit.place, hit.what, ctx, hit.last ? 'careful' : 'whole'); if (verb === 'google') return build({ kind: 'web' }, r, ctx, 'whole'); if (inside) return build(inside, r, ctx, 'whole');
   if (/\b(?:in|on) (?:this|that|here)\b|\bhere$/i.test(r)) { m = r.match(/^(?:the words? |the text |the phrase )?(.+?) (?:in|on) this (?:page|document|file|pdf|site|website|article|text|sheet|spreadsheet)$/i); return m && (!ctx.ai || /^(?:the )?(?:words?|text|phrase) /i.test(r)) ? { op: 'find', where: { kind: 'page', key: 'page', name: 'this page' }, text: bare(m[1]), label: `Find ${bare(m[1])}`, pace: 'careful' } : null; }
   const t = topic(r); if (t.kind) { const p = t.kind === 'files' ? named('files') : own(t.kind, ctx); if (p) return build(p, r, ctx, 'whole'); if (ctx.ai) return null; if (t.kind === 'music') return build(named('youtube', ctx), r, ctx, 'whole'); return tell(t.kind); }
@@ -66,7 +69,7 @@ function build(place, what, ctx, pace) {
   if (place.kind === 'site' && !q && place.q) return { op: 'open', url: place.url, name: place.name, where, label: `Open ${place.name}`, pace, open: true }; return { op: 'find', where, text: q, label, pace };
 }
 // "my WhatsApp messages", "my messages in WhatsApp", "my messages": the app to open for this.
-function place(t, ctx = {}) { at.ctx = ctx; const c = t.replace(/[.,!?]+$/, ''), m = c.match(new RegExp(`^(?:(?:my|our|the) )?(.+?) ${THING}$`, 'i')), p = m && named(m[1], ctx); if (p && p.kind !== 'web' && p.kind !== 'files') return p; const l = placeLast(c); if (l && l.place.kind !== 'web' && topic(l.what).kind && !topic(l.what).text) return l.place; const k = topic(c); return /^(?:my|our|the|some)? ?(?:(?:text|chat|direct) )?(?:messages|chats|texts|dms|conversations)$/i.test(c) && k.kind === 'messages' ? own('messages', ctx) : null; }
+function place(t, ctx = {}) { at.ctx = ctx; const c = t.replace(/[.,!?]+$/, ''), m = c.match(new RegExp(`^(?:(?:my|our|the) )?(.+?) ${THING}$`, 'i')), p = m && named(m[1], ctx); if (p && p.kind !== 'web' && p.kind !== 'files') return p; const l = placeLast(c); if (l && l.place.kind !== 'web' && topic(l.what).kind && !topic(l.what).text) return l.place; const g = /^(?:chats?|songs)$/i.test(c) ? null : mine(c); return g && g.kind !== 'unknown' ? g : null; }
 // For the AI: "search WhatsApp for Andrew". The words are taken as they are.
 function seek(name, text, ctx) { const p = /^(?:here|this|(?:this|the) (?:page|app|window|document|chat))$/i.test(name.trim()) ? { kind: 'page', key: 'page', name: 'this page' } : named(name, ctx); if (!p) return null; if (p.kind === 'web') return { op: 'open', url: text ? web(text) : 'https://www.google.com' }; const u = text && ((p.kind === 'app' && p.uri) || (p.kind === 'site' && p.q)); return u ? { op: 'open', url: u.replace('%s', encodeURIComponent(text)), where: p } : { op: 'find', where: p, text: text || '' }; }
 // The step that opens a place.

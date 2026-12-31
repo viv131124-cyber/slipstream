@@ -2,10 +2,10 @@
 const { listThings } = require('./prompt'); const { findOnScreen } = require('./intents'); const { resolvePlace, isIn, plain, BROWSER } = require('./where'); const { seek } = require('./look'); const { norm } = require('./words');
 const { CHAT } = require('./guard'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Which thing on the screen is the search box of this app? Not the address bar of a browser, and not the box in which a message is written.
+// Which thing on the screen is the search box of this app? Not the address bar of a browser, not the box in which a message is written, and not the search of Windows on the taskbar.
 const LOOKING = /\b(?:search|find|look for|filter|what do you want to (?:play|listen))|suchen|recherche|buscar|cerca|zoeken|pesquisar|поиск|بحث|खोज|搜索|検索|검색/i, ADDRESS = /address|web ?address|\burl\b|location bar/i, WRITING = /message|compose|reply|comment|write|chat with/i;
 function searchBox(els, p) {
-  let b = null; for (const e of els) { if (e.off || e.w < 12 || e.h < 10) continue; const n = `${e.n || ''} ${e.r === 'field' ? e.v || '' : ''}`, box = /^(?:field|dropdown)$/.test(e.r); if (!LOOKING.test(n) || ADDRESS.test(n) || (!box && !/^(?:button|link|tab|item|splitbutton|menu)$/.test(e.r)) || (!box && (e.n || '').length > 40)) continue; const s = (box ? 3 : 1) + (/chat|conversation|message|start|setting/i.test(n) ? 0.5 : 0) + (/web|google|bing/i.test(n) && p.kind !== 'site' ? -1.5 : 0) + (e.f ? 0.6 : 0) - e.y / 4000 - (box ? 0 : e.x / 9000); if (!b || s > b.s) b = { e, s }; } return b && b.e;
+  let b = null; for (const e of els) { if (e.off || e.tb || e.w < 12 || e.h < 10) continue; const n = `${e.n || ''} ${e.r === 'field' ? e.v || '' : ''}`, box = /^(?:field|dropdown)$/.test(e.r); if (!LOOKING.test(n) || ADDRESS.test(n) || (!box && !/^(?:button|link|tab|item|splitbutton|menu)$/.test(e.r)) || (!box && (e.n || '').length > 40)) continue; const s = (box ? 3 : 1) + (/chat|conversation|message|start|setting/i.test(n) ? 0.5 : 0) + (/web|google|bing/i.test(n) && p.kind !== 'site' ? -1.5 : 0) + (e.f ? 0.6 : 0) - e.y / 4000 - (box ? 0 : e.x / 9000); if (!b || s > b.s) b = { e, s }; } return b && b.e;
 }
 
 class Hands {
@@ -53,6 +53,9 @@ class Hands {
     }
     this.ripe.add(h);
   }
+  // Is the list of what is on the screen still on its way? If so, waits for it, but not longer than `ms`.
+  coming() { const v = this.view; return !v || !!v.wait || !this.els.length || !!(v.lazy && v.page && !this.ripe.has(v.hwnd)); }
+  async list(ms = 1500) { const end = performance.now() + ms; await this.look(); while (this.alive && this.coming() && performance.now() < end) { const v = this.view; await Promise.race([(v && (v.wait || v.page)) || sleep(40), sleep(Math.max(5, end - performance.now()))]); await sleep(15); if (!this.els.length && !(v && v.wait)) { this.dirty = true; await this.look(); } } }
   // One scan at a time, and at most one waiting: a heavy page would otherwise fall further and further behind.
   scan() {
     if (this.scanning) return this.nextScan || (this.nextScan = this.scanning.then(() => { this.nextScan = null; return this.scan(); }));
@@ -83,9 +86,9 @@ class Hands {
 
   // After opening something, whatever comes next (typing, keys, clicks by place) waits until it is really there.
   opening() { const f = this.windows.find((w) => w.front); this.pending = { hwnd: f && f.hwnd, title: f && f.title, t: performance.now() }; }
+  async there(p, limit) { const t = performance.now(); while (performance.now() - t < 8000) { const f = (await this.refreshWindows()).find((w) => w.front); if (f && (f.hwnd !== p.hwnd || f.title !== p.title)) return true; if (performance.now() - p.t > limit) return false; await sleep(30); } return false; }
   async arrived(limit = 3000) {
-    const p = this.pending; this.pending = null; if (!p) return; const t = performance.now(); let seen = false;
-    while (performance.now() - t < 8000) { const f = (await this.refreshWindows()).find((w) => w.front); if (f && (f.hwnd !== p.hwnd || f.title !== p.title)) { seen = true; break; } if (performance.now() - p.t > limit) break; await sleep(30); }
+    const p = this.pending; this.pending = null; if (!p) return; const seen = await this.there(p, limit);
     await this.settle({ quiet: 90, after: seen ? 120 : 200, max: 1500, cells: 2 }); this.dirty = true;
   }
   // Windows silently ignores what a normal program presses in a window that runs as administrator. Say so instead of pretending it worked.

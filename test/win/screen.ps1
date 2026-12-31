@@ -17,6 +17,9 @@ public static class Disp {
 '@
 # A Windows 11 machine for tests starts with the "Choose privacy settings" page of a new PC in front of everything. Nobody is there to go through it.
 New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name DisablePrivacyExperience -Value 1 -Type DWord -ErrorAction SilentlyContinue
+# The same for the browser that the tests use: no welcome page, no questions, nothing that opens by itself.
+$edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; New-Item -Path $edge -Force -ErrorAction SilentlyContinue | Out-Null
+foreach ($v in @{ HideFirstRunExperience = 1; DefaultBrowserSettingEnabled = 0; DefaultBrowserSettingsCampaignEnabled = 0; StartupBoostEnabled = 0; BackgroundModeEnabled = 0; ShowRecommendationsEnabled = 0; SpotlightExperiencesAndRecommendationsEnabled = 0; BrowserSignin = 0; SyncDisabled = 1; PromotionalTabsEnabled = 0; AutoImportAtFirstRun = 4 }.GetEnumerator()) { Set-ItemProperty -Path $edge -Name $v.Key -Value $v.Value -Type DWord -ErrorAction SilentlyContinue }
 for ($i = 0; $i -lt 6; $i++) { $p = Get-Process WWAHost -ErrorAction SilentlyContinue; if (-not $p) { break }; "closing the first-run page of a new PC"; $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
 "before: $([Disp]::Now())"
 [Disp]::Set($W, $H)
