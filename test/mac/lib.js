@@ -1,0 +1,18 @@
+// Shared by the tests that run on a real Mac.
+const fs = require('fs'), path = require('path'), os = require('os'); const { spawn, spawnSync, execFileSync } = require('child_process'); process.env.HELPER = process.env.HELPER || path.join(__dirname, '../../native/bin/slipstream-helper'); const L = require('../win/lib'); const { out, sleep, until, must, test } = L; test.others = async () => ''; const tmp = path.join(os.tmpdir(), 'slip-test'); fs.mkdirSync(tmp, { recursive: true });
+
+const PERSON = path.join(tmp, 'person'); let built = false; function build() { if (built) return; const r = spawnSync('xcrun', ['clang++', '-std=c++20', '-fobjc-arc', '-O1', '-Wno-deprecated-declarations', path.join(__dirname, 'person.mm'), '-framework', 'AppKit', '-framework', 'ApplicationServices', '-o', PERSON], { encoding: 'utf8' }); if (r.status !== 0) throw new Error('the test program was not built: ' + r.stderr); built = true; }
+// The person at this Mac.
+class Person {
+  async start() { build(); this.p = spawn(PERSON, [], { stdio: ['pipe', 'pipe', 'inherit'] }); this.w = []; let b = ''; this.p.stdout.on('data', (d) => { b += d; let i; while ((i = b.indexOf('\n')) >= 0) { b = b.slice(i + 1); const f = this.w.shift(); if (f) f(); } }); }
+  say(l) { return new Promise((ok) => { this.w.push(ok); this.p.stdin.write(l + '\n'); }); } keys(...k) { return this.say('keys ' + k.join(' ')); } hold(ms, ...k) { return this.say(`hold ${ms} ${k.join(' ')}`); } wiggle() { return this.say('wiggle'); } click(x, y) { return this.say(`click ${x} ${y}`); } wheel() { return this.say('wheel'); } stop() { try { this.p.kill(); } catch {} }
+  // Speaks into a file, with a voice of macOS.
+  async voice(text, file, who = 'Samantha') { execFileSync('say', ['-v', who, '-o', file, '--data-format=LEI16@16000', '--file-format=WAVE', text]); }
+}
+const quit = (name) => { try { execFileSync('pkill', ['-9', '-x', name], { stdio: 'ignore' }); } catch {} };
+// Opens one of our test pages, in a clean Chrome without a frame or in Safari.
+const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'].find((p) => fs.existsSync(p)); const pageFile = (name, query) => 'file://' + path.join(__dirname, '../win/pages', name + '.html') + query;
+function openPage(name, query = '', size = '900,760', safari = false) { if (safari) return spawnSync('open', ['-a', 'Safari', pageFile(name, query)]); const p = spawn(CHROME, ['--no-first-run', '--no-default-browser-check', '--disable-search-engine-choice-screen', '--password-store=basic', '--use-mock-keychain', '--user-data-dir=' + path.join(tmp, 'pages'), '--app=' + pageFile(name, query), '--window-size=' + size, '--window-position=20,40'], { detached: true, stdio: 'ignore' }); p.unref(); return p; }
+const closePages = async () => { for (const n of ['Google Chrome', 'Microsoft Edge', 'Safari']) quit(n); await sleep(500); };
+async function stray(ask, { top = false } = {}) { build(); const p = spawn(PERSON, ['stray', ...(top ? ['top'] : [])], { stdio: 'ignore' }); const w = await L.bring(ask, /^stray \d/, 15000); must(w, 'the other window did not come'); await sleep(350); return { hwnd: w.hwnd, state: async () => { const x = (await ask({ op: 'windows' })).wins.find((y) => /^stray \d/.test(y.title)), m = x && x.title.match(/^stray (\d+) \[(.*)\]$/); return m ? { clicks: +m[1], text: m[2] } : { clicks: -1, text: '?' }; }, close: async () => { try { p.kill(); } catch {} await sleep(300); } }; }
+module.exports = { ...L, Person, quit, openPage, closePages, stray, tmp, CHROME, pageFile, build };

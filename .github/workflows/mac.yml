@@ -1,0 +1,35 @@
+# Runs Slipstream on real Macs. Started by hand only. `parts` picks the machines, for example [{"os":"macos-latest","what":"helper"}]; empty = everything.
+name: mac
+on:
+  workflow_dispatch:
+    inputs:
+      parts: { description: 'which parts, as JSON (empty = all)', required: false }
+      only: { description: part of a test name, required: false }
+      grid: { description: seconds for the click grid, default: '60' }
+permissions: { contents: write }  # only to be able to see the unpublished test build
+env: { GH_TOKEN: '${{ github.token }}', ONLY: '${{ inputs.only }}', GRID: "${{ inputs.grid || '60' }}", OUT: 'out' }
+jobs:
+  test:
+    name: ${{ matrix.what }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.parts || '[{"os":"macos-latest","what":"helper"},{"os":"macos-latest","what":"app-1"},{"os":"macos-latest","what":"app-2"},{"os":"macos-latest","what":"app-3"},{"os":"macos-latest","what":"dmg"},{"os":"macos-14","what":"helper"}]') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: This Mac
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysDataType | sed -n 1,30p; csrutil status || true; ls /Applications | tr '\n' ' '; echo
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access where service in ('kTCCServiceAccessibility','kTCCServiceScreenCapture','kTCCServicePostEvent','kTCCServiceListenEvent') order by 1,2" || true
+      - name: The hands and eyes
+        run: node native/build.js mac
+      - name: The hands and eyes on their own
+        if: matrix.what == 'helper'
+        run: node test/mac/helper.js
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }

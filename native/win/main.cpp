@@ -5,7 +5,7 @@
 #include "uia.hpp"
 #include "apps.hpp"
 #include "hooks.hpp"
-#include "reflex.hpp"
+#include "../share/reflex.hpp"
 #include <timeapi.h>
 #include <io.h>
 #include <fcntl.h>

@@ -24,7 +24,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include "json.hpp"
+#include "../share/json.hpp"
 
 // Marks every event we inject, so the hooks can tell our own input from the person's.
 static const ULONG_PTR SLIP_MAGIC = 0x534C4950;

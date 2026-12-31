@@ -1,7 +1,7 @@
 // Reflexes: the AI looks once and sets a rule ("click anything this colour in this area"); the loop below then carries it out by itself,
 // frame by frame, without asking the AI again. Finds connected blobs of a colour.
 #pragma once
-#include "capture.hpp"
+#include "vision.hpp"
 
 struct Blob { int x0, y0, x1, y1, n; long long sx, sy; int cx() const { return (int)(sx / n); } int cy() const { return (int)(sy / n); } };
 

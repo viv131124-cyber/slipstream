@@ -1,0 +1,159 @@
+// Reads what is on the screen through the Accessibility interface of macOS: names, roles and places of buttons, fields, links and so on.
+// Every question goes to the other program and back, so each thing is asked for everything at once, web pages are asked to do the searching themselves, and there is a limit on the time.
+#pragma once
+#include "common.hpp"
+#include "apps.hpp"
+
+struct Elem { int id = 0; std::string role, name, value, extra; RECT r; bool enabled = true, focused = false, taskbar = false; int state = -1; };
+inline std::string clean(std::string s, size_t max) { std::string o; bool sp = false; for (char c : s) { if (c == '\n' || c == '\r' || c == '\t' || c == ' ') { sp = !o.empty(); continue; } if (sp) { o += ' '; sp = false; } o += c; } if (o.size() > max) { size_t n = max; while (n > 0 && (o[n] & 0xC0) == 0x80) n--; o.resize(n); o += "..."; } return tidyName(o); }
+inline std::string elemJson(const Elem& e) {
+  W w; w.k("i").v(e.id).k("r").v(e.role).k("n").v(e.name).k("x").v(e.r.left).k("y").v(e.r.top).k("w").v(e.r.right - e.r.left).k("h").v(e.r.bottom - e.r.top);
+  if (!e.value.empty()) w.k("v").v(e.value); if (!e.extra.empty()) w.k("e").v(e.extra); if (!e.enabled) w.k("off").v(true); if (e.focused) w.k("f").v(true); if (e.taskbar) w.k("tb").v(true); if (e.state >= 0) w.k("s").v(e.state); return w.done();
+}
+
+typedef CF<AXUIElementRef> El;
+inline El keepEl(CFTypeRef e) { El r; if (isEl(e)) r.p = (AXUIElementRef)CFRetain(e); return r; }
+inline pid_t pidOf(AXUIElementRef e) { pid_t p = 0; if (e) AXUIElementGetPid(e, &p); return p; }
+
+// Everything about one thing, asked for in one go.
+struct Raw {
+  std::string role, sub, title, desc, help, place, ident, text; RECT r; bool framed = false, enabled = true, focused = false, selected = false, open = false, hidden = false, wide = false; double num = -1; CF<CFArrayRef> kids; El label;
+  static CFArrayRef names() { static CFArrayRef a = (CFArrayRef)CFBridgingRetain(@[ @"AXRole", @"AXSubrole", @"AXTitle", @"AXDescription", @"AXHelp", @"AXPlaceholderValue", @"AXIdentifier", @"AXValue", @"AXPosition", @"AXSize", @"AXEnabled", @"AXFocused", @"AXSelected", @"AXExpanded", @"AXChildren", @"AXTitleUIElement", @"AXHidden" ]); return a; }
+  bool read(AXUIElementRef e) {
+    CF<CFArrayRef> v; if (AXUIElementCopyMultipleAttributeValues(e, names(), 0, v.out()) != kAXErrorSuccess || !v || CFArrayGetCount(v.p) < 17) return false; auto at = [&](int i) { return CFArrayGetValueAtIndex(v.p, i); }; auto s = [&](int i) { return str(at(i)); }; auto yes = [&](int i) { return axYes(at(i)); };
+    role = s(0); if (role.empty()) return false; sub = s(1); title = s(2); desc = s(3); help = s(4); place = s(5); ident = s(6); CFTypeRef x = at(7); if (x && sub != "AXSecureTextField") { if (CFGetTypeID(x) == CFStringGetTypeID()) { CFIndex n = CFStringGetLength((CFStringRef)x); if (n > 400) { CF<CFStringRef> c(CFStringCreateWithSubstring(nullptr, (CFStringRef)x, CFRangeMake(0, 400))); text = str(c.p); } else text = str(x); } else if (CFGetTypeID(x) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)x, kCFNumberDoubleType, &num); else if (CFGetTypeID(x) == CFBooleanGetTypeID()) num = axYes(x); else if (CFGetTypeID(x) == CFAttributedStringGetTypeID()) text = str(CFAttributedStringGetString((CFAttributedStringRef)x)); }
+    CGPoint o; CGSize z; auto val = [&](int i, AXValueType t, void* p) { CFTypeRef q = at(i); return q && CFGetTypeID(q) == AXValueGetTypeID() && AXValueGetType((AXValueRef)q) == t && AXValueGetValue((AXValueRef)q, t, p); }; if (val(8, kAXValueTypeCGPoint, &o) && val(9, kAXValueTypeCGSize, &z)) { r = rectOf(CGRectMake(o.x, o.y, z.width, z.height)); framed = true; }
+    CFTypeRef en = at(10); enabled = !(en && CFGetTypeID(en) == CFBooleanGetTypeID() && !axYes(en)); focused = yes(11); selected = yes(12); open = yes(13); hidden = yes(16); if (CFTypeRef k = at(14); k && CFGetTypeID(k) == CFArrayGetTypeID()) kids.p = (CFArrayRef)CFRetain(k); if (isEl(at(15))) label = keepEl(at(15)); return true;
+  }
+  int count() const { return kids ? (int)CFArrayGetCount(kids.p) : 0; } AXUIElementRef kid(int i) const { CFTypeRef k = CFArrayGetValueAtIndex(kids.p, i); return isEl(k) ? (AXUIElementRef)k : nullptr; }
+  bool is(const char* x) const { return role == x; } bool sb(const char* x) const { return sub == x; }
+};
+
+// What a thing is called here. Empty: only something that others are in.
+inline std::string roleName(const Raw& q) {
+  static const std::map<std::string, const char*> m = {{"AXButton", "button"}, {"AXLink", "link"}, {"AXTextField", "field"}, {"AXTextArea", "field"}, {"AXDateTimeArea", "field"}, {"AXCheckBox", "checkbox"}, {"AXRadioButton", "radio"}, {"AXPopUpButton", "dropdown"}, {"AXComboBox", "dropdown"}, {"AXMenuButton", "button"}, {"AXMenuItem", "menu"}, {"AXMenuBarItem", "menu"}, {"AXSlider", "slider"}, {"AXIncrementor", "spinner"}, {"AXDisclosureTriangle", "button"}, {"AXColorWell", "button"}, {"AXDockItem", "button"}, {"AXStaticText", "text"}, {"AXHeading", "header"}, {"AXImage", "image"}, {"AXWebArea", "document"}};
+  if (q.is("AXRow")) return q.sb("AXOutlineRow") ? "tree" : "item"; if (q.sb("AXTabButton")) return "tab"; auto i = m.find(q.role); return i == m.end() ? "" : i->second;
+}
+inline std::string nameOf(const Raw& q) {
+  if (q.sb("AXCloseButton")) return "Close"; if (q.sb("AXMinimizeButton")) return "Minimize"; if (q.sb("AXFullScreenButton")) return "Full screen"; if (q.sb("AXZoomButton")) return "Zoom"; const bool words = q.is("AXStaticText") || q.is("AXHeading");
+  for (const std::string* s : {words ? &q.text : &q.title, words ? &q.title : &q.desc, words ? &q.desc : &q.place}) if (!s->empty()) return clean(*s, 90); return "";
+}
+inline bool isField(const Raw& q) { return q.is("AXTextField") || q.is("AXTextArea") || q.is("AXComboBox") || q.is("AXDateTimeArea"); }
+
+struct Names {
+  std::vector<AXUIElementRef> kept; std::vector<Elem> last; struct Old { int gen; std::vector<AXUIElementRef> kept; }; std::deque<Old> olds; int gen = 0;  // earlier lists: the AI may still be answering about them
+  std::vector<Elem> bar; std::vector<AXUIElementRef> barKept; pid_t barFor = 0; double barT = -1e9;  // the menu bar and the Dock, as they were a moment ago
+  size_t most = 260; bool texts = false; double end = 0; int seenN = 0; std::set<std::string> seen; std::vector<RECT> covers; int pages = 0; bool filled = false;
+
+  ~Names() { drop(); }
+  static void free(std::vector<AXUIElementRef>& v) { for (auto e : v) if (e) CFRelease(e); v.clear(); }
+  void drop() { free(kept); free(barKept); for (auto& o : olds) free(o.kept); olds.clear(); }
+  void shelve() { if (gen) { Old o; o.gen = gen; o.kept.swap(kept); olds.push_back(std::move(o)); while (olds.size() > 8) { free(olds.front().kept); olds.pop_front(); } } gen++; }
+  bool full() const { return last.size() >= most || seenN > 4000 || nowMs() > end; }
+
+  void add(AXUIElementRef e, const Raw& q, std::string role, std::string name, RECT clip, bool tb = false) {
+    RECT x; if (!q.framed || !IntersectRect(&x, &q.r, &clip) || x.right - x.left < 3 || x.bottom - x.top < 3) return; Elem o; o.role = role; o.name = std::move(name); o.enabled = q.enabled; o.focused = q.focused; o.taskbar = tb; const bool field = role == "field" || role == "dropdown" || role == "spinner";
+    if (q.sb("AXSecureTextField")) o.extra = "password"; else if (field && !q.text.empty()) { o.value = clean(q.text, 80); if (o.value == o.name) o.value.clear(); } else if (role == "slider" && q.num >= 0) { char b[32]; snprintf(b, sizeof b, "%g", q.num); o.value = b; }
+    if (role == "checkbox" && q.num >= 0) o.state = (int)q.num; if (((role == "radio" || role == "tab") && q.num == 1) || ((role == "item" || role == "tree" || role == "tab" || role == "menu") && q.selected)) o.extra = "selected"; if (q.open) o.extra = o.extra.empty() ? "open" : o.extra + " open";
+    if (o.name.empty() && !q.help.empty()) o.name = clean(q.help, 90); if (o.name.empty() && !field && o.state < 0 && role != "text") { const std::string& d = q.ident; if (d.size() > 2 && d.size() < 40 && d[0] != '_' && !isdigit((unsigned char)d[0]) && d.find("0x") == std::string::npos) o.name = "#" + clean(d, 40); }
+    if (o.name.empty() && !field && o.state < 0 && role != "slider") return; if (role == "text" && o.name.size() < 2) return; const POINT c{(x.left + x.right) / 2, (x.top + x.bottom) / 2}; for (auto& k : covers) if (inside(k, c)) return;
+    if (!seen.insert((role == "header" ? "text" : role) + "|" + o.name + "|" + std::to_string(x.left / 4) + "," + std::to_string(x.top / 4)).second) return; o.r = x; o.id = (int)last.size() + 1; last.push_back(std::move(o)); kept.push_back((AXUIElementRef)CFRetain(e));
+  }
+  // The words in a row, a cell or a link that has no name of its own.
+  void words(AXUIElementRef e, const Raw& q, std::vector<std::string>& w, int deep) {
+    if (deep < 0 || w.size() >= 6 || nowMs() > end) return; for (int i = 0; i < q.count() && i < 24 && w.size() < 6; i++) { AXUIElementRef k = q.kid(i); Raw c; if (!k || !c.read(k)) continue; seenN++; std::string s; if (c.is("AXStaticText") || c.is("AXHeading")) s = nameOf(c); else if (isField(c) && !c.sb("AXSecureTextField")) s = clean(c.text, 90); else if (c.is("AXImage") || c.is("AXButton")) s = clean(c.desc.empty() ? c.title : c.desc, 90); if (!s.empty()) { if (std::find(w.begin(), w.end(), s) == w.end()) w.push_back(s); } else words(k, c, w, deep - 1); }
+  }
+  static std::string join(const std::vector<std::string>& w) { std::string s; for (auto& x : w) { if (s.size() + x.size() > 88) break; if (!s.empty()) s += ", "; s += x; } return s; }
+  std::string labelOf(const Raw& q) { if (!q.label) return ""; Raw l; return l.read(q.label.p) ? clean(l.text.empty() ? l.title : l.text, 90) : ""; }
+
+  // Goes through a window from the outside in. `clip`: the part of it that can be seen from here. `row`: collects the words of the row that this is in.
+  void walk(AXUIElementRef e, const Raw& q, RECT clip, int deep, std::vector<std::string>* row, const char* in) {
+    if (full() || deep > 60 || q.hidden) return; const int w = q.r.right - q.r.left, h = q.r.bottom - q.r.top; RECT x; const bool sized = q.framed && w > 0 && h > 0; if (sized && !IntersectRect(&x, &q.r, &clip)) return;
+    for (auto* s : {"AXScrollBar", "AXSplitter", "AXGrowArea", "AXRuler", "AXBusyIndicator", "AXProgressIndicator", "AXMenuBar", "AXValueIndicator"}) if (q.is(s)) return;
+    if (q.is("AXWebArea")) { pages++; add(e, q, "document", nameOf(q), clip); return web(e, q, sized ? x : clip); } if ((q.is("AXScrollArea") || q.is("AXTable") || q.is("AXOutline") || q.is("AXList") || q.is("AXBrowser")) && sized) clip = x; std::string role = roleName(q); const bool inList = in && (!strcmp(in, "AXList") || !strcmp(in, "AXGrid"));
+    if (role.empty() && inList && (q.is("AXGroup") || q.is("AXCell"))) role = "item"; else if (role.empty() && q.is("AXGroup") && !q.count() && !(q.title.empty() && q.desc.empty()) && sized && w * h < (clip.right - clip.left) * (clip.bottom - clip.top) / 4) role = "item";
+    if (role == "item" || role == "tree") {
+      const size_t at = last.size(); std::vector<std::string> ws; std::string n = nameOf(q); if (row == nullptr) { kidsOf(e, q, clip, deep, &ws, q.role.c_str()); if (n.empty()) n = join(ws); std::vector<Elem> tail(last.begin() + at, last.end()); std::vector<AXUIElementRef> tk(kept.begin() + at, kept.end()); last.resize(at); kept.resize(at); add(e, q, role, n, clip); for (size_t i = 0; i < tail.size(); i++) { tail[i].id = (int)last.size() + 1; last.push_back(tail[i]); kept.push_back(tk[i]); } /* the row first, then what is in it */ return; }
+    }
+    if (role == "text" || role == "header" || role == "image") { const std::string n = nameOf(q); if (row) { if (!n.empty() && std::find(row->begin(), row->end(), n) == row->end()) row->push_back(n); } else if (texts && (role != "image" || (w >= 12 && h >= 12))) add(e, q, role, n, clip); if (role != "header") return; }
+    else if (!role.empty() && role != "item" && role != "tree") {
+      std::string n = nameOf(q); if (row && q.is("AXTextField") && !q.focused && n.empty() && !q.sb("AXSecureTextField")) { const std::string s = clean(q.text, 90); if (!s.empty()) row->push_back(s); return; }  /* the name of a file, which can be changed there, is still a name */
+      if (n.empty()) n = labelOf(q); if (n.empty() && q.count() && !isField(q)) { std::vector<std::string> ws; words(e, q, ws, 3); n = join(ws); } if (n.empty() && !lead.empty() && role != "button" && role != "link") n = lead; add(e, q, role, n, clip); if (!q.is("AXTextArea") && !q.is("AXComboBox")) return;
+    }
+    kidsOf(e, q, clip, deep, row, q.role.c_str());
+  }
+  std::string lead;  // the words right before a switch or a box that has no name: they say what it is for
+  void kidsOf(AXUIElementRef e, const Raw& q, RECT clip, int deep, std::vector<std::string>* row, const char* in) {
+    CF<CFTypeRef> v; if (q.is("AXTable") || q.is("AXOutline")) v = axGet(e, CFSTR("AXVisibleRows")); else if (q.is("AXList") && q.count() > 40) v = axGet(e, CFSTR("AXVisibleChildren")); CFArrayRef a = v && CFGetTypeID(v.p) == CFArrayGetTypeID() && CFArrayGetCount((CFArrayRef)v.p) ? (CFArrayRef)v.p : q.kids.p; if (!a) return; const std::string had = lead; lead.clear(); const CFIndex n = CFArrayGetCount(a); int past = 0;
+    for (CFIndex i = 0; i < n && !full(); i++) { CFTypeRef k = CFArrayGetValueAtIndex(a, i); if (!isEl(k)) continue; Raw c; seenN++; if (!c.read((AXUIElementRef)k)) continue; if (c.framed && c.r.bottom > c.r.top && c.r.top > clip.bottom) { if (++past > 60) break; } walk((AXUIElementRef)k, c, clip, deep + 1, row, in); if (c.is("AXStaticText")) lead = nameOf(c); else if (!roleName(c).empty()) lead.clear(); } lead = had;
+  }
+  // A web page can have many thousands of parts. Browsers look for the ones that matter by themselves, and only among those that can be seen.
+  CF<CFTypeRef> search(AXUIElementRef area, NSArray* keys, int limit) { return axAsk(area, CFSTR("AXUIElementsForSearchPredicate"), (__bridge CFTypeRef) @{@"AXSearchKey" : keys, @"AXDirection" : @"AXDirectionNext", @"AXImmediateDescendantsOnly" : @NO, @"AXVisibleOnly" : @YES, @"AXResultsLimit" : @(limit)}); }
+  void web(AXUIElementRef e, const Raw& q, RECT clip) {
+    const size_t before = last.size(); auto each = [&](CFTypeRef v, size_t upTo, bool words1) { if (!v || CFGetTypeID(v) != CFArrayGetTypeID()) return false; CFArrayRef a = (CFArrayRef)v; for (CFIndex i = 0; i < CFArrayGetCount(a) && last.size() < upTo && !full(); i++) { CFTypeRef k = CFArrayGetValueAtIndex(a, i); if (!isEl(k)) continue; Raw c; seenN++; if (!c.read((AXUIElementRef)k)) continue; thing((AXUIElementRef)k, c, clip, words1); } return CFArrayGetCount(a) > 0; };
+    const bool any = each(search(e, @[ @"AXControlSearchKey", @"AXButtonSearchKey", @"AXLinkSearchKey", @"AXTextFieldSearchKey", @"AXCheckBoxSearchKey", @"AXKeyboardFocusableSearchKey" ], (int)most).p, most, false); if (!any) { Raw r; if (r.read(e)) kidsOf(e, r, clip, 0, nullptr, "AXWebArea"); } else if (texts) { const size_t upTo = std::min(most, last.size() + 80), keep = most; most = upTo; each(search(e, @[ @"AXHeadingSearchKey", @"AXStaticTextSearchKey" ], 240).p, upTo, true); most = keep; } if (last.size() > before) filled = true;
+  }
+  void thing(AXUIElementRef k, const Raw& c, RECT clip, bool words1) {
+    std::string role = roleName(c); if (c.hidden) return; if (words1) { if (role != "text" && role != "header") return; const std::string n = nameOf(c); if (n.size() < 2) return; for (auto& o : last) if (o.role != "document" && o.name == n && c.r.left >= o.r.left - 4 && c.r.top >= o.r.top - 4 && c.r.right <= o.r.right + 4 && c.r.bottom <= o.r.bottom + 4) return; return add(k, c, role, n, clip); }
+    if (role == "text" || role == "header" || role == "image" || role.empty()) role = "item"; if (role == "document") return; std::string n = nameOf(c); if (n.empty()) n = labelOf(c); if (n.empty() && c.count() && !isField(c)) { std::vector<std::string> ws; words(k, c, ws, 4); n = join(ws); } if (role == "item" && (n.empty() || (c.r.right - c.r.left) * (c.r.bottom - c.r.top) > (clip.right - clip.left) * (clip.bottom - clip.top) / 2)) return; add(k, c, role, n, clip);
+  }
+
+  // The outermost thing of a window that no list mentions: an open menu, a list of suggestions, a message of macOS.
+  El topOf(pid_t p, const Win& w) { El at; const float cx = (w.r.left + w.r.right) / 2.f, cy = w.r.top + std::min(24, (w.r.bottom - w.r.top) / 2); if (AXUIElementCopyElementAtPosition(axApp(p), cx, cy, at.out()) != kAXErrorSuccess || !at) return El(); El top = keepEl(at.p); for (int k = 0; k < 24; k++) { const std::string r = axStr(at.p, kAXRoleAttribute); if (r == "AXApplication" || r == "AXMenuBar" || r == "AXMenuBarItem") break; top = keepEl(at.p); if (r == "AXMenu" || r == "AXWindow" || r == "AXPopover" || r == "AXSheet") break; auto up = axGet(at.p, kAXParentAttribute); if (!isEl(up.p)) break; at = keepEl(up.p); } RECT t; if (!axRect(top.p, t)) return El(); RECT x; return IntersectRect(&x, &t, &w.r) ? std::move(top) : El(); }
+
+  // Everything that can be used in the front window; before that an open menu or a message in front of it; and at the end the menu bar and the Dock.
+  const std::vector<Elem>& scan(const Win& w, bool tx, size_t max) {
+    shelve(); last.clear(); seen.clear(); covers.clear(); lead.clear(); texts = tx; seenN = 0; pages = 0; filled = false; const double t0 = nowMs(); end = t0 + 1400; const size_t room = max > 80 ? 40 : 0; most = max - room; if (!AXIsProcessTrusted()) return last; const std::vector<Win> all = rawWindows(); int extra = 0;
+    for (auto& o : all) { if (o.id == w.id) break; if (o.pid == g_us || o.alpha < 0.05 || extra > 3 || o.r.right - o.r.left < 40 || o.r.bottom - o.r.top < 18 || o.exe == "Window Server" || o.exe == "Dock") continue; if (o.pid != w.pid && (o.layer <= 0 || o.r.bottom - o.r.top < 40)) continue; if (o.pid == w.pid && o.layer == 0 && !o.title.empty()) continue; RECT x; El top = topOf(o.pid, o); Raw q; if (!top || !q.read(top.p)) continue; extra++; const size_t n = last.size(); RECT c = o.r; walk(top.p, q, c, 0, nullptr, nullptr); if (last.size() > n && IntersectRect(&x, &q.r, &c)) covers.push_back(x); }
+    El win = w.pid ? axWindow(w.id, w.pid) : El(); Raw q; if (win && q.read(win.p)) {
+      std::vector<int> first; for (int i = 0; i < q.count(); i++) { AXUIElementRef k = q.kid(i); const std::string r = k ? axStr(k, kAXRoleAttribute) : ""; if (r == "AXSheet" || r == "AXPopover") { Raw s; if (!s.read(k)) continue; first.push_back(i); walk(k, s, s.r, 0, nullptr, nullptr); if (s.framed) covers.push_back(s.r); } }
+      RECT c = q.r; const std::string had = q.role; for (int i = 0; i < q.count() && !full(); i++) { if (std::find(first.begin(), first.end(), i) != first.end()) continue; AXUIElementRef k = q.kid(i); Raw s; if (!k || !s.read(k)) continue; seenN++; walk(k, s, c, 1, nullptr, nullptr); if (s.is("AXStaticText")) lead = nameOf(s); else if (!roleName(s).empty()) lead.clear(); } }
+    lead.clear(); if (room) addBar(w.pid, last.size() + room); return last;
+  }
+  void addBar(pid_t p, size_t upTo) {
+    if (barFor != p || nowMs() - barT > 4000) {
+      free(barKept); bar.clear(); const size_t from = last.size(); most = upTo; end = nowMs() + 250; covers.clear(); auto list = [&](CFTypeRef box, size_t max) { if (!isEl(box)) return; auto k = axGet((AXUIElementRef)box, kAXChildrenAttribute); if (!k || CFGetTypeID(k.p) != CFArrayGetTypeID()) return; CFArrayRef a = (CFArrayRef)k.p; for (CFIndex i = 0; i < CFArrayGetCount(a) && last.size() < upTo && (size_t)i < max; i++) { CFTypeRef e = CFArrayGetValueAtIndex(a, i); Raw q; if (!isEl(e) || !q.read((AXUIElementRef)e)) continue; const std::string r = roleName(q), n = nameOf(q); if (!r.empty() && !n.empty()) { RECT c{-100000, -100000, 100000, 100000}; add((AXUIElementRef)e, q, r, n, c, true); } } };
+      if (p) list(axGet(axApp(p), kAXMenuBarAttribute).p, 14); static pid_t dock = 0, cc = 0; auto find = [](pid_t& id, NSString* b) { if (id && kill(id, 0) == 0) return; NSRunningApplication* a = [NSRunningApplication runningApplicationsWithBundleIdentifier:b].firstObject; id = a ? a.processIdentifier : 0; }; find(dock, @"com.apple.dock"); find(cc, @"com.apple.controlcenter"); if (cc) list(axGet(axApp(cc), CFSTR("AXExtrasMenuBar")).p, 8); if (dock) { auto k = axGet(axApp(dock), kAXChildrenAttribute); if (k && CFGetTypeID(k.p) == CFArrayGetTypeID() && CFArrayGetCount((CFArrayRef)k.p)) list(CFArrayGetValueAtIndex((CFArrayRef)k.p, 0), 30); }
+      for (size_t i = from; i < last.size(); i++) { last[i].taskbar = true; bar.push_back(last[i]); barKept.push_back((AXUIElementRef)CFRetain(kept[i])); } barFor = p; barT = nowMs();
+    } else for (size_t i = 0; i < bar.size(); i++) { Elem o = bar[i]; o.id = (int)last.size() + 1; last.push_back(o); kept.push_back((AXUIElementRef)CFRetain(barKept[i])); }
+  }
+  // Where a thing from a list is now: it may have moved since the list was made.
+  bool where(int g, int id, RECT& r) { AXUIElementRef e = nullptr; if (!g || g == gen) { if (id >= 1 && id <= (int)kept.size()) e = kept[id - 1]; } else for (auto& o : olds) if (o.gen == g && id >= 1 && id <= (int)o.kept.size()) e = o.kept[id - 1]; RECT n; if (!e || !axRect(e, n) || n.right - n.left < 2 || n.bottom - n.top < 2) return false; r = n; return true; }
+};
+
+// --- where the keyboard is
+struct Focus {
+  static AXUIElementRef all() { static AXUIElementRef s = AXUIElementCreateSystemWide(); return s; }
+  // Asked of everybody first: a panel like Spotlight has the keyboard while another program is still the one in front.
+  static El now() { auto f = axGet(all(), kAXFocusedUIElementAttribute); if (isEl(f.p) && pidOf((AXUIElementRef)f.p) != g_us) return keepEl(f.p); const pid_t p = activePid(); if (!p || p == g_us) return El(); f = axGet(axApp(p), kAXFocusedUIElementAttribute); return keepEl(f.p); }
+  static bool has(AXUIElementRef e, CFStringRef a) { CF<CFArrayRef> n; return e && AXUIElementCopyAttributeNames(e, n.out()) == kAXErrorSuccess && n && CFArrayContainsValue(n.p, CFRangeMake(0, CFArrayGetCount(n.p)), a); }
+  static bool secureKeys() { if (!IsSecureEventInputEnabled()) return false; CF<CFDictionaryRef> d(CGSessionCopyCurrentDictionary()); NSNumber* p = d ? ((__bridge NSDictionary*)d.p)[@"kCGSSessionSecureInputPID"] : nil; return !p || p.intValue == activePid(); }
+  static bool isPassword(AXUIElementRef e) { return e && axStr(e, kAXSubroleAttribute) == "AXSecureTextField"; }
+  static bool password() { El f = now(); return isPassword(f.p) || secureKeys(); }
+  // Does this thing take text? A web page is something to read, unless it says otherwise.
+  static bool takesText(AXUIElementRef e) { if (!e) return false; const std::string r = axStr(e, kAXRoleAttribute); if (r == "AXTextField" || r == "AXTextArea" || r == "AXComboBox") return true; if (r == "AXWebArea" || !has(e, kAXSelectedTextRangeAttribute)) return false; Boolean b = false; return AXUIElementIsAttributeSettable(e, kAXValueAttribute, &b) == kAXErrorSuccess && b; }
+  static bool inText() { El f = now(); return takesText(f.p); }
+  static void ready(double most) { const double t0 = nowMs(); while (!stopped() && !inText() && nowMs() - t0 < most) waitMs(20); }
+  static bool range(AXUIElementRef e, CFRange& r) { auto v = axGet(e, kAXSelectedTextRangeAttribute); return v && CFGetTypeID(v.p) == AXValueGetTypeID() && AXValueGetValue((AXValueRef)v.p, kAXValueTypeCFRange, &r); }
+  static std::string part(AXUIElementRef e, CFRange r) { CF<AXValueRef> v(AXValueCreate(kAXValueTypeCFRange, &r)); auto s = axAsk(e, kAXStringForRangeParameterizedAttribute, v.p); return str(s.p); }
+  // The last `n` letters before the cursor, to see whether what was typed has arrived as it should. Nothing from a password box.
+  static bool before(int n, std::string& out) { El f = now(); if (!f || isPassword(f.p) || !takesText(f.p)) return false; CFRange r; if (range(f.p, r) && r.location >= 0) { const CFIndex from = std::max<CFIndex>(0, r.location - n); if (r.location == from) { out = ""; auto v = axGet(f.p, kAXValueAttribute); if (str(v.p).empty()) return true; } else { out = part(f.p, CFRangeMake(from, r.location - from)); if (!out.empty()) return true; } } auto v = axGet(f.p, kAXValueAttribute); if (!v || CFGetTypeID(v.p) != CFStringGetTypeID()) return false; out = str(v.p); return true; }
+  static std::string selection(bool whole) { El f = now(); if (!f || isPassword(f.p)) return ""; if (!whole) return str(axGet(f.p, kAXSelectedTextAttribute).p); auto v = axGet(f.p, kAXValueAttribute); std::string s = str(v.p); if (s.size() > 6000) { size_t n = 6000; while (n && (s[n] & 0xC0) == 0x80) n--; s.resize(n); } return s; }
+  // After a click at p that was meant for a text box: is the keyboard there now? 1: yes. 0: no, it is still in the box where it was before (`was`). -1: the program does not say.
+  static int entered(AXUIElementRef was, POINT p, double most) {
+    const bool text = takesText(was); int none = 0; for (const double t0 = nowMs(); !stopped();) { El f = now(); if (!f) { if (++none > 2) return -1; waitMs(15); continue; } RECT q; axRect(f.p, q); const bool same = was && CFEqual(was, f.p); if (takesText(f.p) && (!same || inside(q, p))) return 1; if (nowMs() - t0 > most) return same && text ? 0 : -1; waitMs(12); } return -1;
+  }
+  // What is at this point? The innermost thing there may only be the words on a button, so what is around it is looked at too.
+  static bool at(POINT p, Elem& o) {
+    const auto v = rawWindows(); const Win* w = topAt(v, p); pid_t id = w ? w->pid : 0; if (!id || (w && w->exe == "Window Server")) id = activePid(); El e; if (AXUIElementCopyElementAtPosition(axApp(id), p.x, p.y, e.out()) != kAXErrorSuccess || !e) return false; bool got = false;
+    for (int k = 0; k < 7 && e; k++) { Raw q; if (!q.read(e.p)) break; std::string r = roleName(q), n = nameOf(q); const bool acts = !r.empty() && r != "text" && r != "header" && r != "image" && r != "document"; if ((!got && !r.empty()) || acts) { o.role = r; if (!n.empty()) o.name = n; else if (acts && o.name.empty()) o.name = clean(q.text, 90); o.r = q.r; if (q.sb("AXSecureTextField")) { o.extra = "password"; o.name = n; } got = true; } if (acts || q.is("AXWindow") || q.is("AXWebArea")) break; auto up = axGet(e.p, kAXParentAttribute); e = keepEl(up.p); } return got;
+  }
+};
+
+// Browsers, and apps that are made of web pages, only build the list of what is on a page once somebody has asked for it.
+inline bool webInside(pid_t p) {
+  static std::mutex m; static std::map<pid_t, bool> had; { std::lock_guard<std::mutex> l(m); auto i = had.find(p); if (i != had.end()) return i->second; } NSRunningApplication* a = [NSRunningApplication runningApplicationWithProcessIdentifier:p]; NSString* b = a.bundleIdentifier ?: @""; bool y = false; for (NSString* s in @[ @"com.apple.Safari", @"org.mozilla.", @"com.kagi.", @"org.torproject." ]) if ([b hasPrefix:s]) y = true;
+  if (!y && a.bundleURL) for (NSString* f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:[a.bundleURL.path stringByAppendingPathComponent:@"Contents/Frameworks"] error:nil]) if ([f hasSuffix:@" Framework.framework"]) y = true; std::lock_guard<std::mutex> l(m); had[p] = y; return y;
+}
+// Asks such a program to begin. `hard`: the way screen readers do it, for those that do not listen otherwise.
+inline void wake(pid_t p, bool hard) { AXUIElementRef a = axApp(p); axGet(a, kAXRoleAttribute); AXUIElementSetAttributeValue(a, CFSTR("AXManualAccessibility"), kCFBooleanTrue); if (hard) AXUIElementSetAttributeValue(a, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue); }
