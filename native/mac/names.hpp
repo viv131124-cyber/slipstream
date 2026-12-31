@@ -108,8 +108,10 @@ struct Names {
     El win = w.pid ? axWindow(w.id, w.pid) : El(); Raw q; if (win && q.read(win.p)) {
       std::vector<int> first; for (int i = 0; i < q.count(); i++) { AXUIElementRef k = q.kid(i); const std::string r = k ? axStr(k, kAXRoleAttribute) : ""; if (r == "AXSheet" || r == "AXPopover") { Raw s; if (!s.read(k)) continue; first.push_back(i); walk(k, s, s.r, 0, nullptr, nullptr); if (s.framed) covers.push_back(s.r); } }
       RECT c = q.r; const std::string had = q.role; for (int i = 0; i < q.count() && !full(); i++) { if (std::find(first.begin(), first.end(), i) != first.end()) continue; AXUIElementRef k = q.kid(i); Raw s; if (!k || !s.read(k)) continue; seenN++; walk(k, s, c, 1, nullptr, nullptr); if (s.is("AXStaticText")) lead = nameOf(s); else if (!roleName(s).empty()) lead.clear(); } }
-    lead.clear(); if (room) addBar(w.pid, last.size() + room); return last;
+    lead.clear(); one(); if (room) addBar(w.pid, last.size() + room); return last;
   }
+  // Only one thing has the keyboard. Safari and every app made of web pages say it of the whole page as well as of the box in it: the innermost counts.
+  void one() { Elem* f = nullptr; for (auto& o : last) if (o.focused) { const bool box = o.role == "field" || o.role == "dropdown" || o.role == "spinner", had = f && (f->role == "field" || f->role == "dropdown" || f->role == "spinner"); if (!f || box || !had) { if (f) f->focused = false; f = &o; } else o.focused = false; } }
   void addBar(pid_t p, size_t upTo) {
     if (barFor != p || nowMs() - barT > 4000) {
       free(barKept); bar.clear(); const size_t from = last.size(); most = upTo; end = nowMs() + 250; covers.clear(); auto list = [&](CFTypeRef box, size_t max) { if (!isEl(box)) return; auto k = axGet((AXUIElementRef)box, kAXChildrenAttribute); if (!k || CFGetTypeID(k.p) != CFArrayGetTypeID()) return; CFArrayRef a = (CFArrayRef)k.p; for (CFIndex i = 0; i < CFArrayGetCount(a) && last.size() < upTo && (size_t)i < max; i++) { CFTypeRef e = CFArrayGetValueAtIndex(a, i); Raw q; if (!isEl(e) || !q.read((AXUIElementRef)e)) continue; const std::string r = roleName(q), n = nameOf(q); if (!r.empty() && !n.empty()) { RECT c{-100000, -100000, 100000, 100000}; add((AXUIElementRef)e, q, r, n, c, true); } } };
