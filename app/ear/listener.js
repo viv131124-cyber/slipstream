@@ -13,8 +13,11 @@ class Listener {
     this.carrier = press(); this.skip = 0; this.on = false; this.lastLoud = 0; this.lastDecN = 0; this.lastVoice = 0; this.paused = false; this.text = ''; this.words = []; this.seq = 0; this.decMs = 40; this.lvl = 0; this.lvlT = 0; this.peak = 0; this.utt = 0; this.noise = 0.003;
     this.decodeRaw(new Float32Array(RATE)); this.decodeRaw(new Float32Array(RATE)); this.decMs = 40;  // the first runs are slow: get them out of the way
   }
-  decodeRaw(x) {
-    const t = performance.now(); const st = this.rec.createStream(); st.acceptWaveform({ samples: x, sampleRate: RATE }); this.rec.decode(st); const r = this.rec.getResult(st); const ms = performance.now() - t; this.decMs = this.decMs * 0.7 + ms * 0.3;
+  decodeRaw(x) { const t = performance.now(), st = this.stream(x); this.rec.decode(st); return this.result(st, performance.now() - t); }
+  async decode(x) { const t = performance.now(), st = this.stream(x); await this.rec.decodeAsync(st); return this.result(st, performance.now() - t); }
+  stream(x) { const st = this.rec.createStream(); st.acceptWaveform({ samples: x, sampleRate: RATE }); return st; }
+  result(st, ms) {
+    const r = this.rec.getResult(st); this.decMs = this.decMs * 0.7 + ms * 0.3;
     const words = []; const tk = r.tokens || [], ts = r.timestamps || []; for (let i = 0; i < tk.length; i++) { const s = tk[i]; if (/^[\s▁]/.test(s) || !words.length) words.push({ w: s.replace(/^[\s▁]+/, ''), t: ts[i] || 0, e: ts[i] || 0 }); else { words[words.length - 1].w += s; words[words.length - 1].e = ts[i] || 0; } } return { text: (r.text || '').trim(), words, ms };
   }
   feed(chunk) {  // Float32Array, 16 kHz mono
@@ -29,23 +32,25 @@ class Listener {
   }
   quietMs() { return (this.total - this.lastLoud) / RATE * 1000; }
   silentMs() { return (this.total - this.lastVoice) / RATE * 1000; }
-  // Call after feeding everything that has arrived. Reads the phrase again when there is enough new sound.
-  tick() {
+  // Call after feeding everything that has arrived, and wait for it before calling anything else. Reads the phrase again when there is enough new sound.
+  async tick() {
     if (!this.on) return false; const silent = this.silentMs(), fresh = (this.n - this.lastDecN) / RATE * 1000, hop = Math.max(this.o.hop, this.decMs * 1.15); let did = false;
-    if (fresh >= hop && silent < this.o.pauseMs + 200) { this.read(); did = true; }
-    if (!this.paused && silent >= this.o.pauseMs) { if (!did && fresh > 25) { this.read(); did = true; } this.paused = true; this.emit({ type: 'pause', utt: this.utt, text: this.text, words: this.words, seq: this.seq }); }
+    if (fresh >= hop && silent < this.o.pauseMs + 200) { await this.read(); did = true; }
+    if (!this.paused && silent >= this.o.pauseMs) { if (!did && fresh > 25) { await this.read(); did = true; } this.paused = true; this.emit({ type: 'pause', utt: this.utt, text: this.text, words: this.words, seq: this.seq }); }
     if (silent >= 100 && this.total - (this.quietT || 0) > RATE * 0.03) { this.quietT = this.total; this.emit({ type: 'quiet', silent, quiet: this.quietMs() }); if (!this.on) return true; }
     if (silent >= this.o.endMs) { this.finish(); return true; }
     if (this.n > RATE * this.o.maxSec) this.commit(); return did;
   }
-  read() {
-    const pad = Math.round(this.o.pad * RATE), x = new Float32Array(this.n + pad); x.set(this.buf.subarray(0, this.n)); this.lastDecN = this.n; const r = this.decodeRaw(x); this.text = r.text; this.words = r.words.map((w) => ({ w: w.w, t: w.t + this.base / RATE, e: w.e + this.base / RATE })); this.seq++; const slow = this.decMs > 70; const alt = this.n - this.skip < RATE * this.o.second && r.words.length <= 1 && (!slow || !r.words.length || this.quietMs() >= 40) ? this.second() : null;  // on a slow PC the second reading waits until the word seems to be over
+  // A very short phrase is read twice at the same time: as it is, and with the carrier word in front.
+  async read() {
+    const pad = Math.round(this.o.pad * RATE), x = new Float32Array(this.n + pad); x.set(this.buf.subarray(0, this.n)); this.lastDecN = this.n; const slow = this.decMs > 70, twice = this.n - this.skip < RATE * this.o.second && this.words.length <= 1 && (!slow || !this.words.length || this.quietMs() >= 40);  /* on a slow PC the second reading waits until the word seems to be over */
+    const [r, two] = await Promise.all([this.decode(x), twice ? this.second() : null]), alt = r.words.length <= 1 ? two : null; this.text = r.text; this.words = r.words.map((w) => ({ w: w.w, t: w.t + this.base / RATE, e: w.e + this.base / RATE })); this.seq++;
     this.emit({ type: 'partial', utt: this.utt, seq: this.seq, text: r.text, words: this.words, alt, quiet: Math.round(this.quietMs()), silent: Math.round(this.silentMs()), ms: Math.round(r.ms), at: this.total / RATE });
   }
   // A second opinion on a very short phrase: the same sound with the carrier word in front of it. Only what comes after the carrier counts.
-  second() {
+  async second() {
     const c = this.carrier, from = this.skip, pre = 1600 + c.length + 960, x = new Float32Array(pre + this.n - from + Math.round(this.o.pad * RATE)); for (let i = 0; i < pre; i++) x[i] = ((i * 7919) % 1000 / 1000 - 0.5) * 0.0006; for (let i = 0; i < c.length; i++) x[1600 + i] += c[i]; x.set(this.buf.subarray(from, this.n), pre);
-    const r = this.decodeRaw(x), after = (1600 + c.length + 200) / RATE; return r.words.filter((w) => w.t > after).map((w) => w.w).join(' ');
+    const r = await this.decode(x), after = (1600 + c.length + 200) / RATE; return r.words.filter((w) => w.t > after).map((w) => w.w).join(' ');
   }
   finish() { const e = { type: 'final', utt: this.utt, text: this.text, words: this.words }; this.on = false; this.n = 0; this.rn = 0; this.paused = false; this.emit(e); }
   // Everything before `t` (seconds) has been dealt with: forget it, so that the next words are read on their own.

@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 24, architecture: x64, cache: "${{ startsWith(matrix.what, 'app') && 'npm' || '' }}" }
+        with: { node-version: 24, architecture: x64, cache: "${{ (startsWith(matrix.what, 'app') || matrix.what == 'ear') && 'npm' || '' }}" }
       - name: An ordinary screen size
         shell: pwsh
         run: ./test/win/screen.ps1
@@ -46,8 +46,8 @@ jobs:
       - name: Installed for everyone
         if: matrix.what == 'everyone'
         run: node test/win/everyone.js setup/Slipstream-Setup.exe
-      - name: The whole app
-        if: startsWith(matrix.what, 'app')
+      - name: What the app itself needs
+        if: startsWith(matrix.what, 'app') || matrix.what == 'ear'
         shell: pwsh
         run: |
           npm ci --no-audit --no-fund
@@ -56,7 +56,13 @@ jobs:
           if (-not $r) { throw 'Slipstream was not installed' }
           New-Item -ItemType Directory -Force models | Out-Null
           New-Item -ItemType Junction -Path models/ear -Target "$($r.FullName)/resources/models/ear" | Out-Null
-          npx electron test/win/app.js "$('${{ matrix.what }}'.Split('-')[1])/3"
+      - name: How fast it listens
+        if: matrix.what == 'ear'
+        run: node test/win/ear.js
+      - name: The whole app
+        if: startsWith(matrix.what, 'app')
+        shell: pwsh
+        run: npx electron test/win/app.js "$('${{ matrix.what }}'.Split('-')[1])/3"
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }
