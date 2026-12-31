@@ -29,7 +29,7 @@ jobs:
         shell: pwsh
         run: ./test/win/screen.ps1
       - name: Get the installer
-        if: matrix.what != 'helper' && matrix.what != 'pages' && !startsWith(matrix.what, 'typing')
+        if: matrix.what != 'helper' && matrix.what != 'pages' && matrix.what != 'ps' && !startsWith(matrix.what, 'typing')
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force setup | Out-Null
@@ -63,6 +63,13 @@ jobs:
       - name: Installed for everyone
         if: matrix.what == 'everyone'
         run: node test/win/everyone.js setup/Slipstream-Setup.exe
+      - name: How long the usual questions to PowerShell take
+        if: startsWith(matrix.what, 'update') || matrix.what == 'ps'
+        shell: pwsh
+        run: |
+          $env:PSModulePath = $null; $dir = "$env:LOCALAPPDATA\Programs\slipstream"
+          $ask = [ordered]@{ 'nothing' = 'exit 0'; 'is it there' = 'if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }'; 'is it allowed' = "if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 1 } else { exit 0 }"; 'what is running' = "if ((Get-CimInstance -ClassName Win32_Process | ? {`$_.Path -and `$_.Path.StartsWith('$dir', 'CurrentCultureIgnoreCase')}).Count -gt 0) { exit 0 } else { exit 1 }" }
+          foreach ($bits in 'System32', 'SysWOW64') { foreach ($k in $ask.Keys) { $t = Get-Date; $p = Start-Process "C:\Windows\$bits\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile', '-NonInteractive', '-C', "`"$($ask[$k])`"" -PassThru -WindowStyle Hidden; $ok = $p.WaitForExit(120000); "$bits, ${k}: $([int]((Get-Date) - $t).TotalMilliseconds) ms$(if ($ok) { ', answer ' + $p.ExitCode } else { ', no answer' })"; if (-not $ok) { $p.Kill() } } }
       - name: Installed over an older version  # update-<First or Later>-<it was for: me or all>-<the new one is for: me, all or other>
         if: startsWith(matrix.what, 'update')
         shell: pwsh
