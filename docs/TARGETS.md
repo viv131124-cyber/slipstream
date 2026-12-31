@@ -32,22 +32,25 @@ Network floor here: a rejected request to api.anthropic.com takes 0.25-0.29 s on
 - typed "stop" lost because it steals keyboard focus; not clear when it is done; silent wrong numbers; stop does not undo; weekly hour limits; meter keeps running while listening.
 
 # Where we are (2026-12-31)
-Measured on GitHub's Windows machines with the finished installer (`.github/workflows/windows.yml`), with computer voices.
-Times are from Windows Server on an ordinary processor with 4 cores. Windows 11 runs there on an ARM processor that has to translate the program, so it shows what works and not how fast it is.
+Measured on GitHub's machines with the finished packages (`.github/workflows/windows.yml` and `mac.yml`), with computer voices.
+Windows: Windows Server on an ordinary processor with 4 cores. Windows 11 runs there on an ARM processor that has to translate the program, so it shows what works and not how fast it is. Mac: macOS 26.7 on a virtual M1 with 3 cores, so a real Mac is faster.
 
-| What | Slipstream | Skydive |
-|---|---|---|
-| One word in a game, from the first sound to the change on the screen | right 217 ms, up 344, down 365, left 463 | about 450 ms |
-| "Click compose", from the first sound | 729 ms (saying it takes 847) | short phrases: about 700 ms from the start of the last word |
-| "Stop", while it works | 428 ms from the first sound | - |
-| Dictated text in the window | 269 ms after the last word | - |
-| Search in an app that is open | 373 ms from Enter to the words in its search box | - |
-| Click grid, 60 s | 1413-1479 clicks a minute, 33-34 ms, 0 misses | 209 clicks and 277 ms; Fastest 322 and 178 ms |
-| Memory | 762 MB, mostly the speech model | - |
+| What | Windows | Mac | Skydive |
+|---|---|---|---|
+| One word in a game, from the first sound to the change on the screen | right 195-217 ms, up 344-395, down 365-386, left 463-473 | right 867, up 691, left 518-564 | about 450 ms |
+| "Click compose", from the first sound | 729 ms (saying it takes 847) | - | short phrases: about 700 ms from the start of the last word |
+| "Stop", while it works | 262-428 ms from the first sound | 260 (on a virtual M2 Pro) | - |
+| Dictated text in the window | 269-399 ms after the last word | 359 | - |
+| Search in an app that is open | 330-373 ms from Enter to the words in its search box | 1848 | - |
+| A click right after scrolling a web page | about 1.0-1.2 s after the scroll, always the right thing | 0.7 s on average | - |
+| Click grid, 60 s, asked for in words | 1224-1251 clicks a minute, 41-43 ms, 0 misses | 1626 and 24 ms (virtual M2 Pro) | 209 clicks and 277 ms; Fastest 322 and 178 ms |
+| Memory | 712-762 MB, mostly the speech model | 762-767 MB | - |
 
 How the click grid number comes about: the AI looks once and sets a rule ("click the blue square"), then the helper's own loop finds and clicks. Skydive looks at every square with its model.
 
-**Not measured: anything with the real Claude.** `test/live/run.js` is ready for it, but needs a key and costs money. With a stand-in that answers after 420 ms, an email draft by voice is done 1.1 s after the last word when it comes in one answer and 1.7-1.9 s when it takes two or three.
+Why a click right after scrolling takes that long: browsers (and apps made of web pages) tell other programs where things are at the first movement and then only once every half second. Clicking sooner would hit the wrong thing.
+
+**Not measured: anything with the real Claude.** `test/live/run.js` is ready for it, but needs a key and costs money. With a stand-in that answers after 420 ms, an email draft by voice is done 1.3-1.5 s after the last word on Windows and 3.1-4.4 s on the small virtual Mac.
 How quickly and how well the real model answers decides everything beyond the built-in commands, so nothing here says that those parts match Skydive.
 
-Checks that pass, on both Windows versions: helper 32, whole app 34, installer 10, installed for everyone 5. On a Mac: 123 unit, 51 end to end.
+Checks that pass, on both Windows versions: helper 32, whole app 36, installer 10, installed for everyone 5.
