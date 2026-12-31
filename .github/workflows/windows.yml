@@ -34,7 +34,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force setup | Out-Null
           $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          $asset = (Invoke-RestMethod -Headers $h "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" | ForEach-Object { $_ } | Where-Object name -eq 'Test build' | Select-Object -First 1).assets | Where-Object name -eq 'Slipstream-Setup.exe'
+          $asset = (Invoke-RestMethod -Headers $h "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" | ForEach-Object { $_ } | Where-Object name -eq 'Test build' | Select-Object -First 1).assets | Where-Object name -eq ('${{ matrix.what }}' -eq 'look' ? 'Slipstream-Look.exe' : 'Slipstream-Setup.exe')
           if (-not $asset) { throw 'the installer is not there' }
           curl.exe -sSL --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o setup/Slipstream-Setup.exe $asset.url
           if ((Get-Item setup/Slipstream-Setup.exe).Length -ne $asset.size) { throw 'the download is not complete' }
@@ -51,6 +51,10 @@ jobs:
       - name: The installer
         if: matrix.what == 'installer'
         run: node test/win/installed.js setup/Slipstream-Setup.exe
+      - name: The pages of the installer
+        if: matrix.what == 'look'
+        env: { LOOK: '1' }
+        run: node test/win/everyone.js setup/Slipstream-Setup.exe
       - name: Installed for everyone
         if: matrix.what == 'everyone'
         run: node test/win/everyone.js setup/Slipstream-Setup.exe

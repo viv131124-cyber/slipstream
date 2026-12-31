@@ -1,15 +1,250 @@
-; The colours of sideways.site: the head of every page and the last page are ink with light letters. On Windows 11 the title bar joins in.
+; The look of sideways.site on every page of the installer and the uninstaller: ink behind, light letters, amber for what moves.
+; Windows draws its buttons, boxes and circles itself; here they are asked for in its dark look. With high contrast switched on, everything stays the way that person set it up.
 !define MUI_BGCOLOR "0B0E24"
 !define MUI_TEXTCOLOR "ECEEF8"
 !macro customHeader
   BrandingText "sideways.site"
 !macroend
-!ifndef BUILD_UNINSTALLER
-  !define MUI_CUSTOMFUNCTION_GUIINIT slipColours
-  Function slipColours
+
+!macro SLIP_LOOK UN
+  ; 1 in $R9 when the person uses high contrast
+  Function ${UN}slipContrast
+    Push $0
+    System::Call '*(i 12, i 0, p 0) p.r0'
+    System::Call 'user32::SystemParametersInfo(i 0x42, i 12, p r0, i 0)'
+    System::Call '*$0(i, i .R9)'
+    System::Free $0
+    IntOp $R9 $R9 & 1
+    Pop $0
+  FunctionEnd
+
+  ; on the stack: a button, box or circle
+  Function ${UN}slipDark
+    Exch $0
+    System::Call 'uxtheme::#133(p r0, i 1)'
+    System::Call 'uxtheme::SetWindowTheme(p r0, w "DarkMode_Explorer", p 0)'
+    Pop $0
+  FunctionEnd
+
+  ; on the stack: a line. Windows would draw it in grey and white.
+  Function ${UN}slipLine
+    Exch $0
+    Push $1
+    Push $2
+    System::Call 'user32::GetWindowLong(p r0, i -16) i.r1'
+    IntOp $1 $1 & 0xFFFFFFE0
+    System::Call 'user32::SetWindowLong(p r0, i -16, i r1)'
+    System::Call '*(i, i, i, i) p.r1'
+    System::Call 'user32::GetClientRect(p r0, p r1)'
+    System::Call '*$1(i, i, i .r2, i)'
+    System::Free $1
+    System::Call 'user32::SetWindowPos(p r0, p 0, i 0, i 0, i r2, i 1, i 0x16)'
+    SetCtlColors $0 "" 2A3166
+    Pop $2
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  ; once, when the window is made: everything around the pages
+  Function ${UN}slipColours
+    System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4)'
     System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x00240E0B, i 4)'
     System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 36, *i 0x00F8EEEC, i 4)'
+    Push $R9
+    Push $0
+    Call ${UN}slipContrast
+    IntCmp $R9 1 done
+    System::Call 'uxtheme::#135(i 2)'
+    System::Call 'uxtheme::#133(p $HWNDPARENT, i 1)'
+    SetCtlColors $HWNDPARENT ECEEF8 0B0E24
+    GetDlgItem $0 $HWNDPARENT 1
+    Push $0
+    Call ${UN}slipDark
+    GetDlgItem $0 $HWNDPARENT 2
+    Push $0
+    Call ${UN}slipDark
+    GetDlgItem $0 $HWNDPARENT 3
+    Push $0
+    Call ${UN}slipDark
+    GetDlgItem $0 $HWNDPARENT 1035
+    Push $0
+    Call ${UN}slipLine
+    GetDlgItem $0 $HWNDPARENT 1036
+    Push $0
+    Call ${UN}slipLine
+    GetDlgItem $0 $HWNDPARENT 1045
+    Push $0
+    Call ${UN}slipLine
+    ; the name at the bottom is written twice, for a stamped look: once is enough
+    GetDlgItem $0 $HWNDPARENT 1256
+    SendMessage $0 0x000C 0 "STR:"
+    GetDlgItem $0 $HWNDPARENT 1028
+    EnableWindow $0 1
+    SetCtlColors $0 9BA1C9 0B0E24
+    done:
+    Pop $0
+    Pop $R9
   FunctionEnd
+
+  ; the words next to a box or a circle were clicked
+  Function ${UN}slipWords
+    Exch $0
+    nsDialogs::GetUserData $0
+    Pop $0
+    SendMessage $0 0x00F5 0 0
+    Pop $0
+  FunctionEnd
+
+  ; for every page, just before it is shown: everything on it
+  Function ${UN}slipPage
+    Push $R9
+    Call ${UN}slipContrast
+    IntCmp $R9 1 0 +3 +3
+      Pop $R9
+      Return
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+    Push $5
+    Push $6
+    Push $7
+    Push $8
+    Push $9
+    Push $R0
+    Push $R1
+    Push $R2
+    FindWindow $1 "#32770" "" $HWNDPARENT
+    SetCtlColors $1 ECEEF8 0B0E24
+    System::Call 'user32::GetDpiForWindow(p $HWNDPARENT) i.R0'
+    IntCmp $R0 96 +2 0 +2
+      StrCpy $R0 96
+    IntOp $R1 14 * $R0
+    IntOp $R1 $R1 / 96 ; how wide a box or a circle is
+    StrCpy $2 0
+    next:
+      FindWindow $2 "" "" $1 $2
+      IntCmp $2 0 done
+      System::Call 'user32::GetClassName(p r2, t .r3, i 64)'
+      System::Call 'user32::GetWindowLong(p r2, i -16) i.r4'
+      StrCmp $3 "Static" words
+      StrCmp $3 "Button" button
+      StrCmp $3 "Edit" field
+      StrCmp $3 "msctls_progress32" bar
+      Goto next
+    words:
+      IntOp $4 $4 & 0x1F
+      IntCmp $4 0x0E next ; a picture
+      IntCmp $4 0x03 next
+      SetCtlColors $2 ECEEF8 0B0E24
+      Goto next
+    field:
+      SetCtlColors $2 ECEEF8 151A3D
+      System::Call 'uxtheme::#133(p r2, i 1)'
+      System::Call 'uxtheme::SetWindowTheme(p r2, w "DarkMode_CFD", p 0)'
+      Goto next
+    bar:
+      System::Call 'uxtheme::SetWindowTheme(p r2, w " ", w " ")'
+      System::Call 'user32::GetWindowLong(p r2, i -20) i.r4'
+      IntOp $4 $4 & 0xFFFDFDFF ; no sunken frame
+      System::Call 'user32::SetWindowLong(p r2, i -20, i r4)'
+      System::Call 'user32::GetWindowLong(p r2, i -16) i.r4'
+      IntOp $4 $4 & 0xFF7FFFFF
+      System::Call 'user32::SetWindowLong(p r2, i -16, i r4)'
+      System::Call 'user32::SetWindowPos(p r2, p 0, i 0, i 0, i 0, i 0, i 0x37)'
+      SendMessage $2 0x0409 0 0x003BB1FF
+      SendMessage $2 0x2001 0 0x003D1A15
+      Goto next
+    button:
+      IntOp $4 $4 & 0x0F
+      Push $2
+      Call ${UN}slipDark
+      IntCmp $4 1 next next
+      ; a box, a circle or a frame: Windows writes its words in black, so they are written next to it instead
+      System::Call '*(i, i, i, i) p.r5'
+      System::Call 'user32::GetWindowRect(p r2, p r5)'
+      System::Call 'user32::MapWindowPoints(p 0, p r1, p r5, i 2)'
+      System::Call '*$5(i .r6, i .r7, i .r8, i .r9)'
+      System::Free $5
+      IntOp $8 $8 - $6
+      IntOp $9 $9 - $7
+      System::Call 'user32::GetWindowText(p r2, t .r3, i 1024)'
+      StrCmp $3 "" next
+      IntCmp $4 7 frame
+      System::Call 'user32::SetWindowPos(p r2, p 0, i 0, i 0, i R1, i r9, i 0x16)'
+      IntOp $6 $6 + $R1
+      IntOp $6 $6 + 5
+      IntOp $8 $8 - $R1
+      IntOp $8 $8 - 5
+      nsDialogs::CreateControl STATIC 0x54000380 0 $6 $7 $8 $9 "$3"
+      Pop $5
+      nsDialogs::SetUserData $5 $2
+      GetFunctionAddress $0 ${UN}slipWords
+      nsDialogs::OnClick $5 $0
+      Goto next
+    frame:
+      ShowWindow $2 0
+      SendMessage $2 0x0031 0 0 $0
+      IntOp $R2 16 * $R0
+      IntOp $R2 $R2 / 96
+      System::Call 'user32::CreateWindowEx(i 0, t "STATIC", t r3, i 0x54000080, i r6, i r7, i r8, i R2, p r1, p 0, p 0, p 0) p.r5'
+      SendMessage $5 0x0030 $0 1
+      Goto next
+    done:
+    Pop $R2
+    Pop $R1
+    Pop $R0
+    Pop $9
+    Pop $8
+    Pop $7
+    Pop $6
+    Pop $5
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
+    Pop $R9
+  FunctionEnd
+!macroend
+
+; Where the pages are put together, each one is told to call the function above. Two of them can only be reached by way of the macros in look-pages.nsh.
+!ifndef BUILD_UNINSTALLER
+  !insertmacro SLIP_LOOK ""
+  !define MUI_CUSTOMFUNCTION_GUIINIT slipColours
+  !macro customWelcomePage
+    !include "${BUILD_RESOURCES_DIR}\look-pages.nsh"
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW slipPage
+  !macroend
+  !macro customPageAfterChangeDir
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW slipPage
+  !macroend
+  !macro customFinishPage
+    Function StartApp
+      StrCpy $1 ""
+      ${if} ${isUpdated}
+        StrCpy $1 "--updated"
+      ${endif}
+      ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
+    FunctionEnd
+    !define MUI_FINISHPAGE_RUN
+    !define MUI_FINISHPAGE_RUN_FUNCTION "StartApp"
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW slipPage
+    !insertmacro MUI_PAGE_FINISH
+  !macroend
+!else
+  !insertmacro SLIP_LOOK "un."
+  !define MUI_CUSTOMFUNCTION_UNGUIINIT un.slipColours
+  !macro customUnWelcomePage
+    !include "${BUILD_RESOURCES_DIR}\look-pages.nsh"
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.slipPage
+    !insertmacro MUI_UNPAGE_WELCOME
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.slipPage
+  !macroend
+  !macro customUninstallPage
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.slipPage
+  !macroend
 !endif
 
 ; Asked when Slipstream is uninstalled, never when it is only being updated. Silent uninstalls keep the data.
