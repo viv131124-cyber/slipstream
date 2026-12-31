@@ -11,10 +11,6 @@ function searchBox(els, p) {
 // Is this what was typed? Programs may change a little on the way (capitals, spaces, a suggestion added at the end), but a number has to be the same number.
 const flat = (t) => String(t).normalize('NFC').toLowerCase().replace(/[“”„«»]/g, '"').replace(/[‘’]/g, "'").replace(/[\s\u00a0\u200b\ufeff]+/g, ' ').trim(), digits = (t) => t.replace(/\D/g, ''), amount = (t) => (/^[^\d]{0,4}\d[\d,. ]*[^\d]{0,4}$/.test(t) ? Number(t.replace(/[^\d.]/g, '')) : NaN);
 function same(got, want) { const g = flat(got), w = flat(want); if (!w || g.includes(w)) return true; if (digits(w) && !digits(g).includes(digits(w)) && amount(g) !== amount(w)) return false; const end = g.slice(-(w.length + 2)); return dist(end, w) <= Math.floor(w.length * 0.25) + (g.length > w.length ? 2 : 0); }
-// Is this the very same list, with everything in its old place?
-// Have things gone the way the page was scrolled? `way`: along which axis its things go, and in which direction. A page that is only just coming to rest from the scrolling before goes another way.
-const went = (a, b, way) => { const once = (l) => { const m = new Map(); for (const e of l) if (!/scroll|thumb|slider/.test(e.r)) { const k = e.r + '|' + e.n; m.set(k, m.has(k) ? null : e); } return m; }, was = once(a); let other = false; for (const [k, e] of once(b)) { const o = e && was.get(k); if (!o) continue; const d = (e[way[0]] - o[way[0]]) * way[1]; if (d > 3) return true; if (d < -3) other = true; } return !other && !still(a, b); };
-const still = (a, b) => a.length > 0 && a.length === b.length && a.every((e, i) => e.n === b[i].n && e.r === b[i].r && Math.abs(e.x - b[i].x) + Math.abs(e.y - b[i].y) < 3);
 const cut = (t) => { const s = String(t).replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 58) + '…' : s; };
 
 // Could this window be showing what a link leads to?
@@ -25,7 +21,7 @@ const KEEPS = MAC ? /textedit|\bnotes\b|stickies/i : /notepad/i;
 class Hands {
   constructor(link, { size = [1280, 800], onCursor = () => {}, log = () => {} } = {}) {
     this.genOf = new WeakMap(); this.scrollT = -1e9; this.beats = []; this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.ripe = new Set();
-    link.on('change', (e) => { if (e && e.calm === false) { this.old = true; return; }  /* only a video or something else that never stops moving: the picture is old, but nothing has happened */ this.dirty = true; this.changeT = performance.now(); this.beats.push(this.changeT); if (this.beats.length > 60) this.beats.shift(); if (this.alive) { clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.look().catch(() => {}), 60); } });
+    link.on('change', (e) => { if (e && e.calm === false) { this.old = true; return; }  /* only a video or something else that never stops moving: the picture is old, but nothing has happened */ this.dirty = true; this.changeT = performance.now(); this.beats.push({ t: this.changeT, n: (e && e.cells) || 1000 }); if (this.beats.length > 60) this.beats.shift(); if (this.alive) { clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.look().catch(() => {}), 60); } });
   }
   async begin() { await this.refreshApps(true); await this.refreshWindows(); }
   // Which apps are installed. Read again when a session starts, so that a program that came in the meantime is known too, and its website is not opened instead.
@@ -50,7 +46,7 @@ class Hands {
       }); this.view = v; return v;
     })().finally(() => { if (this.busyLook === p) this.busyLook = null; }); this.busyLook = p; return p.then((v) => this.listed(v));
   }
-  take(v, u) { for (const e of u.els) this.genOf.set(e, u.gen); v.els = u.els; v.gen = u.gen; if (v.tops === undefined) v.tops = u.tops; v.lazy = !!u.lazy; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) { this.els = u.els; this.elsOf = u.hwnd; this.elsTops = u.tops; } }
+  take(v, u) { for (const e of u.els) this.genOf.set(e, u.gen); v.els = u.els; v.gen = u.gen; if (v.tops === undefined) v.tops = u.tops; v.lazy = !!u.lazy; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) { this.els = u.els; this.elsOf = u.hwnd; this.elsTops = u.tops; this.web = u.lazy; } }
   // Waits for the list for about as long as the last one took. One that takes far too long is not waited for: the picture says enough to go on with.
   // The first time in a browser window, the page is worth waiting for a little longer: without it there is only the frame of the window.
   async listed(v) {
@@ -77,19 +73,40 @@ class Hands {
     if (this.scanning) return this.nextScan || (this.nextScan = this.scanning.then(() => { this.nextScan = null; return this.scan(); }));
     const p = this.asked().catch(() => null).finally(() => { if (this.scanning === p) this.scanning = null; }); this.scanning = p; return p;
   }
-  // Browsers tell the new places of things only a moment after a page has been scrolled; on a slow computer that can take half a second. Until then a click by the list would go to the wrong place.
-  // Many pages also glide to their new place: a list made on the way there has every place wrong. So first the picture has to stand still (see rest), and then two lists in a row have to agree.
-  // And a list in which nothing has moved, although the screen has, is asked for again. `stiff`: a window in whose list nothing ever moves (a map, a PDF) is not waited for a third time.
+  // The list, asked for again when it had to be made too early: they have scrolled once more, or things have moved while it was being made.
+  // `stiff`: a window in whose list nothing ever moves (a map, a PDF) is not waited for a third time.
   async asked() {
-    const get = () => this.link.request({ op: 'ui', max: 220, texts: true }, 6000).catch(() => null), s = this.rolled; if (!s) return get(); await s.go; const from = (await s.els) || [], since = () => performance.now() - s.t, went1 = () => this.changeT > s.t0;
-    while (since() < 350 && !went1()) await sleep(10);  /* a slow computer needs that long to begin */ const moved = went1(); if (moved) await this.rest(s, 1000);
-    let u = await get(); const stiff = this.stiff && this.stiff.hwnd === s.hwnd ? this.stiff.n : 0, late = () => u && u.ok && u.hwnd === s.hwnd && went1() && !went(from, u.els, s.way);
-    if (stiff < 2) { for (const gap of [40, 60, 90, 130, 180, 240]) { if (!late() || since() > 1000) break; await sleep(gap); u = await get(); } this.stiff = late() ? { hwnd: s.hwnd, n: stiff + 1 } : null; }
-    if (moved && !late()) for (let k = 0; k < 8; k++) { if (!u || !u.ok || since() > 1700) break; await sleep(30); await this.rest(s, 400); const n = await get(); if (!n || !n.ok) break; const same = n.hwnd === u.hwnd && still(u.els, n.els); u = n; if (same) break; }
-    if (this.rolled === s) this.rolled = null; return u;
+    const get = () => this.link.request({ op: 'ui', max: 220, texts: true }, 6000).catch(() => null); let u = null;
+    for (let k = 0; k < 4; k++) {
+      const s = this.rolled; if (!s) return u || get(); await s.go; await this.landed(s); const was = s.last; u = await get(); if (this.rolled !== s) continue;
+      if (u && u.ok && u.hwnd === s.hwnd && performance.now() - s.t < 2500 && s.marks.length && (await this.places(s)) !== was) continue;
+      if (s.marks.length && s.start) this.stiff = s.told ? null : { hwnd: s.hwnd, n: (this.stiff && this.stiff.hwnd === s.hwnd ? this.stiff.n : 0) + 1 }; this.rolled = null; break;
+    }
+    return u;
   }
-  // Waits until nothing on the screen has moved for a while. On a slow computer a gliding page stops for a moment again and again, so the movement itself says how long "a while" is: well over the longest stop in it so far.
-  async rest(s, most) { const end = performance.now() + most; for (;;) { const b = this.beats.filter((t) => t > s.t0); let gap = 0; for (let i = 1; i < b.length; i++) gap = Math.max(gap, b[i] - b[i - 1]); const left = this.changeT + Math.max(100, Math.min(300, gap * 2.5)) - performance.now(); if (left <= 0 || performance.now() > end) return; await sleep(Math.min(left + 1, 25)); } }
+  // Waits after a scroll until the system knows where everything has ended up. Browsers, and apps that are made of web pages, say so at the first movement of a page, and after that only once every half second:
+  // measured, the final places come 510 to 540 ms after the page began to move, however soon it stood still. Until then a click by the list would go to the wrong place. Other programs tell every movement at once.
+  // A list of a heavy page can take half a second, a single place 1 ms. So four things near the pointer are asked for theirs again and again, and there is one list, made when the last message has come.
+  async landed(s) {
+    const stiff = this.stiff && this.stiff.hwnd === s.hwnd && this.stiff.n > 1;
+    for (;;) {
+      const p = await this.places(s), t = performance.now(), fresh = p !== s.last; if (fresh) { s.last = p; s.told = t; }
+      const all = this.beats.filter((b) => b.t > s.t0), big = Math.max(12, ...all.map((b) => b.n / 4)), moves = all.filter((b) => b.n >= big), moved = moves.length ? moves[moves.length - 1].t : 0;  /* a button that lights up under the pointer is not the page */
+      if (!s.start && (moved || s.told)) s.start = Math.min(moved ? moves[0].t : Infinity, s.told || Infinity);
+      if (!s.start) { if (t - s.t > 350) return; }  /* a slow computer needs that long to begin; then there was nothing left to scroll */
+      else if (stiff || (!s.web && s.told)) { let gap = 0; for (let i = 1; i < moves.length; i++) gap = Math.max(gap, moves[i].t - moves[i - 1].t); if (t - Math.max(moved, s.told) > Math.max(100, Math.min(300, gap * 2.5))) return; }  /* a slow computer stops for a moment again and again while it glides */
+      else if (fresh && t - s.start > 350 && moved < t - 160) return;  /* half a second later, and everything stood still before it: that was the last message */
+      else if (t - Math.max(s.told, s.start) > 590 && t - moved > 160) return;  /* no other message has come: the first one was the last */
+      if (t - s.t > 2500) return; await sleep(10);
+    }
+  }
+  places(s) { return Promise.all(s.marks.map((e) => this.link.request({ op: 'where', i: e.i, gen: this.genOf.get(e) }, 600).catch(() => null))).then((l) => l.map((w) => (w && w.ok ? `${w.x},${w.y}` : '-')).join(' ')); }
+  // A few things of the page that will move with it: the ones nearest to the place where the wheel is turned.
+  marks(p) {
+    const l = this.els.filter((e) => this.genOf.get(e) && !e.tb && !e.off && !/^document$|scroll|thumb|slider/.test(e.r)), docs = this.els.filter((e) => e.r === 'document').sort((a, b) => b.w * b.h - a.w * a.h), c = p || (docs[0] ? { x: docs[0].x + docs[0].w / 2, y: docs[0].y + docs[0].h / 2 } : { x: this.size[0] / 2, y: this.size[1] / 2 });
+    const has = (d, x, y) => x >= d.x && y >= d.y && x <= d.x + d.w && y <= d.y + d.h, d = docs.filter((x) => has(x, c.x, c.y)).pop(), mid = (e) => [e.x + e.w / 2, e.y + e.h / 2], inside = d ? l.filter((e) => has(d, ...mid(e))) : l, far = (e) => { const [x, y] = mid(e); return Math.hypot(x - c.x, y - c.y); };
+    return (inside.length ? inside : l).map((e) => [far(e), e]).sort((a, b) => a[0] - b[0]).slice(0, 4).map((x) => x[1]);
+  }
   // They went on working on another screen: go there too. A window that is on no screen at all changes nothing.
   async follow(u) {
     const q = this.screen; if (!q || !this.elsewhere || !(u.ww > 60)) return false; const cx = u.wx + u.ww / 2, cy = u.wy + u.wh / 2; if (cx >= q.x && cy >= q.y && cx <= q.x + q.w && cy <= q.y + q.h) return false;
@@ -194,7 +211,7 @@ class Hands {
       case 'fill': { const p = await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, true); const c = await this.press({ x: p.x, y: p.y, button: 'left', count: 1, mods: '', into: true, ...(v && v.tops ? { tops: v.tops } : {}) }), win = c.win ? { win: c.win } : {}; if (c.in === false) throw Object.assign(new Error('the keyboard did not go into that box, so nothing was typed'), { known: true });  /* or the text of another box would be replaced */ if (c.in === undefined) await sleep(25); await this.req({ op: 'keys', combo: key('ctrl+a'), repeat: 1, ...win }); if (!a.text) return this.req({ op: 'keys', combo: 'backspace', repeat: 1, inText: true, ...win });  /* not Delete, and only in a text box: in a list of files that would be the end of all of them */ return this.proof(a.text, await this.write(a.text, 0, win), true); }
       case 'keys': return this.req({ op: 'keys', combo: a.combo, repeat: a.repeat || 1, ...(a.win ? { win: a.win } : {}) });
       case 'hold': return this.req({ op: 'hold', combo: a.combo, ms: a.ms, ...(a.win ? { win: a.win } : {}) });
-      case 'scroll': { let p = a.at && v ? await this.spot(v, a.at) : null; if (!p && v && v.ow) p = v.ow; const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[a.dir]; if (p) this.onCursor({ x: p.x, y: p.y, ms: 110 }); const t0 = this.scrollT = performance.now(), go = this.req({ op: 'scroll', ...(p ? { x: p.x, y: p.y } : {}), dx: d[0] * a.n, dy: d[1] * a.n, gap: 5 }), els = (this.rolled || this.dirty) && !(this.scanMs > 300) ? this.link.request({ op: 'ui', max: 220, texts: true }, 2000).then((u) => (u && u.ok && u.hwnd === this.elsOf ? u.els : this.els), () => this.els) : this.els; /* where everything was before: the list from last time may have been made on the way */ const s = this.rolled = { t0, t: t0, els, hwnd: this.elsOf, way: d[1] ? ['y', -d[1]] : ['x', -d[0]] }; s.go = go.then(() => {}, () => {}).then(() => { s.t = performance.now(); }); return go; }
+      case 'scroll': { let p = a.at && v ? await this.spot(v, a.at) : null; if (!p && v && v.ow) p = v.ow; const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[a.dir]; if (p) this.onCursor({ x: p.x, y: p.y, ms: 110 }); const t0 = this.scrollT = performance.now(), s = this.rolled = { t0, t: t0, hwnd: this.elsOf, web: this.web !== false, marks: this.marks(p), last: '', told: 0, start: 0 }, was = this.places(s).then((l) => { s.last = l; }), go = this.req({ op: 'scroll', ...(p ? { x: p.x, y: p.y } : {}), dx: d[0] * a.n, dy: d[1] * a.n, gap: 5 }); s.go = Promise.all([was, go.then(() => {}, () => {}).then(() => { s.t = performance.now(); })]); return go; }
       case 'drag': { const pts = []; for (const q of a.path) { const p = await this.spot(v, q); if (!p) throw Object.assign(new Error('a point of that drag is missing'), { known: true }); pts.push([p.x, p.y]); } let len = 0; for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); const ms = Math.min(1500, Math.max(90, len * (this.speed === 'fast' ? 0.35 : 0.9))); await this.arrive({ x: pts[0][0], y: pts[0][1] }); const last = pts[pts.length - 1]; this.onCursor({ x: last[0], y: last[1], ms, path: pts }); return this.req({ op: 'drag', path: pts, ms, ...(v && v.tops ? { tops: v.tops } : {}) }, 9000); }
       case 'open': { const p = a.where, just = p && p.url && this.launched && this.launched.id === p.url && performance.now() - this.launched.t < 15000; if (just && this.windows.some((w) => w.front && BROWSER.test(w.exe) && isIn(w, p))) { await this.req({ op: 'keys', combo: key('ctrl+l'), repeat: 1 }); await sleep(40); await this.req({ op: 'type', text: a.url }); return this.req({ op: 'keys', combo: 'enter', repeat: 1 }); }  /* "open YouTube and search for lofi": in the tab that was just opened */ this.launched = { id: a.url, t: performance.now() }; return this.start({ op: 'open', target: a.url }); }
       case 'launch': this.launched = { id: a.app, t: performance.now() }; return this.start({ op: 'launch', app: a.app });

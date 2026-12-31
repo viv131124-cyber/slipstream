@@ -1,12 +1,13 @@
 // Settings, the Claude key (encrypted by the system for this user only), spending and history. All of it stays on this computer.
 const fs = require('fs'), path = require('path');
-const DEF = { consent: 0, model: 'quick', speed: 'fast', wait: 'normal', custom: '', mic: '', shortcut: 'Control+Shift+Space', start: 'voice', keepFocus: true, showWords: false, login: false, history: true, pos: null, looked: false };
+const DEF = { consent: 0, model: 'quick', speed: 'fast', wait: 'normal', custom: '', mic: '', shortcut: 'Control+Shift+Space', start: 'voice', keepFocus: true, showWords: false, login: false, history: true, pos: null, looked: false, build: '' };
 const PRICE = { 'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-6': [2, 10], 'claude-opus-5-6': [4, 20] };  // dollars per million tokens
 class Store {
   constructor(dir, safe) { this.dir = dir; this.safe = safe; this.n = 0; fs.mkdirSync(dir, { recursive: true }); this.s = { ...DEF, ...this.read('settings.json', {}) }; this.h = this.read('history.json', []); this.m = this.read('spend.json', {}); }
   read(f, d) { try { return JSON.parse(fs.readFileSync(path.join(this.dir, f), 'utf8')); } catch { return d; } }
   write(f, v) { const p = path.join(this.dir, f); try { fs.writeFileSync(p + '.tmp', JSON.stringify(v)); fs.renameSync(p + '.tmp', p); } catch {} }
   set(k, v) { if (!(k in DEF)) return; this.s[k] = v; this.write('settings.json', this.s); }
+  saved() { return fs.existsSync(path.join(this.dir, 'key.bin')); }
   key() { return this.k || process.env.SLIP_KEY || ''; }
   async load() { const n = this.n;  /* a key typed in while macOS still asks about the old one counts */ let b; try { b = fs.readFileSync(path.join(this.dir, 'key.bin')); } catch { return; } try { const r = await this.safe.decryptStringAsync(b); if (n !== this.n) return; this.k = r.result; if (r.shouldReEncrypt) await this.setKey(this.k); } catch { if (n === this.n) this.k = ''; } }
   async setKey(k) { this.n++; this.k = ''; const p = path.join(this.dir, 'key.bin'); if (!k) { try { fs.unlinkSync(p); } catch {} return true; } try { if (!(await this.safe.isAsyncEncryptionAvailable())) return false; fs.writeFileSync(p, await this.safe.encryptStringAsync(k)); } catch { return false; } this.k = k; return true; }
