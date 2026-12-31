@@ -1,15 +1,19 @@
-// The orb: seven soft lobes that breathe, turn, and swell with the voice.
+// The logo at the top. The picture itself is never changed: it swells and glows with the voice, and a light runs around it while something is being done.
+const LOGO = new Image(); LOGO.src = 'logo.png';
 class Orb {
-  constructor(c, size) { this.c = c; this.g = c.getContext('2d'); this.size = size; this.level = 0; this.want = 0; this.spin = 0.14; this.pulse = 0; this.busy = 0; }
+  constructor(c, size, floor) { this.floor = floor || size;  /* what is below this line is behind the label */ this.c = c; this.g = c.getContext('2d'); this.size = size; this.level = 0; this.want = 0; this.spin = 0; this.pulse = 0; this.busy = 0; }
   draw(t, dt, busy) {
-  const orb = this, og = this.g, S = this.size, d = window.devicePixelRatio || 1, N = 132, u = S / 96; if (orb.c.width !== Math.round(S * d)) { orb.c.width = orb.c.height = Math.round(S * d); } orb.level += (orb.want - orb.level) * (orb.want > orb.level ? 0.42 : 0.13); orb.want *= 0.9; orb.busy += ((busy ? 1 : 0) - orb.busy) * 0.08; orb.pulse *= 0.92; orb.spin += dt * (0.13 + orb.busy * 0.95 + orb.level * 0.5);
-  const L = orb.level, H = 31.4 * u * (1 + L * 0.13 + orb.pulse * 0.12 + Math.sin(t * 1.6) * 0.009), lobes = []; for (let i = 0; i < 7; i++) { const a = orb.spin + i * Math.PI / 3.5 + 0.05 * Math.sin(t * 0.9 + i * 1.7), w = 1 + (0.035 + orb.busy * 0.03) * Math.sin(t * (1.1 + 0.17 * i + orb.busy * 2.2) + i * 2.4) + L * 0.2 * Math.sin(t * 8.5 + i * 2.1); lobes.push([Math.cos(a) * H * 0.59, Math.sin(a) * H * 0.59, H * 0.405 * w]); }
-  const p = new Path2D(); for (let i = 0; i < N; i++) { const a = i / N * Math.PI * 2, cx = Math.cos(a), cy = Math.sin(a); let s = 0; for (const [lx, ly, r] of lobes) { const b = cx * lx + cy * ly, q = r * r - (lx * lx + ly * ly - b * b); if (q > 0) { const v = b + Math.sqrt(q); if (v > 0) s += Math.exp(v / (H * 0.03)); } } const R = s > 0 ? Math.log(s) * H * 0.03 - H * 0.006 : H * 0.78; if (i) p.lineTo(cx * R, cy * R); else p.moveTo(cx * R, cy * R); } p.closePath();
-  const g = og; g.setTransform(d, 0, 0, d, S / 2 * d, S / 2 * d); g.clearRect(-S / 2, -S / 2, S, S); g.save(); g.shadowColor = 'rgba(196,232,255,.6)'; g.shadowBlur = 4.5 * d * u; g.fillStyle = '#a9dcf7'; g.fill(p); g.restore(); g.save(); g.clip(p);
-  let f = g.createLinearGradient(-H * 0.35, -H, H * 0.25, H); f.addColorStop(0, '#84cdf3'); f.addColorStop(0.42, '#56b2ef'); f.addColorStop(1, '#2b7fe2'); g.fillStyle = f; g.fillRect(-S / 2, -S / 2, S, S);
-  const blob = (x, y, r, c) => { const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, c); q.addColorStop(1, c.replace(/[\d.]+\)$/, '0)')); g.fillStyle = q; g.fillRect(-S / 2, -S / 2, S, S); };
-  blob(H * (0.42 + 0.1 * Math.sin(t * 0.8)), -H * 0.3, H * 0.74, 'rgba(84,206,246,.5)'); blob(-H * 0.45, -H * (0.2 + 0.08 * Math.sin(t)), H * 0.7, 'rgba(150,212,246,.4)'); blob(H * 0.1 * Math.sin(t * 0.7), H * 0.5, H * 0.66, 'rgba(30,104,226,.58)'); if (L > 0.02) blob(0, 0, H, `rgba(150,240,255,${Math.min(0.5, L * 0.6)})`);
-  g.lineJoin = 'round'; for (let i = 12; i--;) { const w = 0.05 + i * 0.052, a = 0.085 + 0.05 * (i < 4); g.strokeStyle = `rgba(206,236,252,${a})`; g.lineWidth = H * w; g.stroke(p); } g.restore(); g.strokeStyle = 'rgba(232,247,255,.5)'; g.lineWidth = 0.9 * u; g.stroke(p);
-  g.save(); g.rotate(-0.04 + 0.05 * Math.sin(t * 0.9)); const z = H * 0.0201 * (1 - orb.pulse * 0.2); g.scale(z, z); g.translate(-9.4, -9.4); g.beginPath(); g.moveTo(0, 0); g.lineTo(23, 7.6); g.lineTo(13, 13); g.lineTo(7.6, 23); g.closePath(); g.lineJoin = 'round'; g.lineWidth = 10; g.strokeStyle = g.fillStyle = '#17324a'; g.stroke(); g.fill(); g.restore();
+    const o = this, g = this.g, S = this.size, d = window.devicePixelRatio || 1, u = S / 96; if (o.c.width !== Math.round(S * d)) o.c.width = o.c.height = Math.round(S * d);
+    o.level += (o.want - o.level) * (o.want > o.level ? 0.42 : 0.13); o.want *= 0.9; o.busy += ((busy ? 1 : 0) - o.busy) * 0.08; o.pulse *= 0.92; o.spin += dt * (1.2 + o.busy * 4.2);
+    const L = o.level, B = o.busy, A = 53 * u * (1 + L * 0.12 + o.pulse * 0.12 + Math.sin(t * 1.6) * 0.009), h = A / 2, around = (m) => { const p = new Path2D(); p.roundRect(-h - m, -h - m, A + 2 * m, A + 2 * m, A * 0.2135 + m); return p; };
+    g.setTransform(d, 0, 0, d, S / 2 * d, S / 2 * d); g.clearRect(-S / 2, -S / 2, S, S); g.imageSmoothingQuality = 'high';
+    /* the voice: two soft waves that spread from the tile */
+    g.save(); g.beginPath(); g.rect(-S / 2, -S / 2, S, S / 2 + o.floor); g.clip(); if (L > 0.02) for (const [m, a] of [[12, 0.16], [6, 0.3]]) { g.fillStyle = `rgba(255,177,59,${(a * Math.min(1, L * 1.6)).toFixed(3)})`; g.fill(around(m * u * Math.min(1, L * 1.3) * (1 + 0.12 * Math.sin(t * 9 + m)))); }
+    /* at work: a light on its way around the tile, with a tail */
+    if (B > 0.02) { const c = g.createConicGradient(o.spin, 0, 0); c.addColorStop(0, 'rgba(255,177,59,0)'); c.addColorStop(0.5, 'rgba(255,177,59,.12)'); c.addColorStop(0.9, 'rgba(255,177,59,1)'); c.addColorStop(0.975, 'rgba(255,226,170,1)'); c.addColorStop(1, 'rgba(255,177,59,0)'); g.save(); g.globalAlpha = B; g.shadowColor = 'rgba(11,14,36,.4)'; g.shadowBlur = 2.5 * d * u; g.strokeStyle = c; g.lineWidth = 2.8 * u; g.stroke(around(4.6 * u)); g.restore(); }
+    g.restore();
+    g.save(); g.shadowColor = 'rgba(11,14,36,.34)'; g.shadowBlur = 7 * d * u; g.shadowOffsetY = 1.5 * d * u; if (LOGO.complete && LOGO.naturalWidth) g.drawImage(LOGO, -h, -h, A, A); g.restore();
+    /* the pointer in front, at the corner, so that the letter behind it can be read */
+    g.save(); g.translate(h * 0.5, h * 0.44); g.rotate(0.05 * Math.sin(t * 0.9)); const z = 0.78 * u * (1 - o.pulse * 0.2) * (1 + L * 0.06); g.scale(z, z); g.beginPath(); g.moveTo(0, 0); g.lineTo(18.6, 6.2); g.lineTo(10.4, 10.4); g.lineTo(6.2, 18.6); g.closePath(); g.lineJoin = 'round'; g.shadowColor = 'rgba(11,14,36,.45)'; g.shadowBlur = 3 * d * u; g.lineWidth = 10; g.strokeStyle = '#fff'; g.stroke(); g.shadowColor = 'transparent'; g.lineWidth = 5; g.strokeStyle = g.fillStyle = '#0b0e24'; g.stroke(); g.fill(); g.restore();
   }
 }

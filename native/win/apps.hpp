@@ -27,10 +27,17 @@ inline std::string launchApp(const std::string& id) {
 }
 // Links and folders only. Files that run code are refused here: they go through the normal, visible route instead.
 inline std::string openTarget(const std::string& t) {
-  std::string l = t; std::transform(l.begin(), l.end(), l.begin(), ::tolower); bool link = l.rfind("http://", 0) == 0 || l.rfind("https://", 0) == 0 || l.rfind("mailto:", 0) == 0 || l.rfind("ms-settings:", 0) == 0 || l.rfind("spotify:", 0) == 0;
+  std::string l = t; std::transform(l.begin(), l.end(), l.begin(), ::tolower); bool link = l.rfind("http://", 0) == 0 || l.rfind("https://", 0) == 0 || l.rfind("mailto:", 0) == 0 || l.rfind("ms-settings:", 0) == 0 || l.rfind("spotify:", 0) == 0 || l.rfind("ms-windows-store://search/", 0) == 0;
   std::wstring w = u16(t); if (!link) { wchar_t ex[1024]; DWORD n = ExpandEnvironmentStringsW(w.c_str(), ex, 1024); if (n && n <= 1024) w = ex; if (w.size() > 1 && (w[0] == L'\\' || w[0] == L'/') && (w[1] == L'\\' || w[1] == L'/')) return "network paths are not opened directly"; DWORD a = GetFileAttributesW(w.c_str()); if (a == INVALID_FILE_ATTRIBUTES) return "not found";
     if (!(a & FILE_ATTRIBUTE_DIRECTORY)) { auto d = w.find_last_of(L'.'); std::wstring e = d == std::wstring::npos ? L"" : w.substr(d); for (auto& c : e) c = towlower(c); static const std::set<std::wstring> safe = {L".txt", L".pdf", L".doc", L".docx", L".xls", L".xlsx", L".ppt", L".pptx", L".png", L".jpg", L".jpeg", L".gif", L".webp", L".mp3", L".wav", L".mp4", L".mov", L".mkv", L".csv", L".md", L".rtf", L".html"}; if (!safe.count(e)) return "this file type can run code, so it is not opened directly"; } }
   allowFront(); SHELLEXECUTEINFOW s{}; s.cbSize = sizeof s; s.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC; s.lpFile = w.c_str(); s.nShow = SW_SHOWNORMAL; if (ShellExecuteExW(&s)) return ""; char b[48]; snprintf(b, 48, "could not open (error %lu)", GetLastError()); return b;
+}
+
+// Looks for files, by name and by what is in them, in the person's own folders. The results come in a normal Explorer window. The address is put together here, so it can only ever point at this PC.
+inline std::string searchFiles(const std::string& q) {
+  PWSTR p = nullptr; if (FAILED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &p)) || !p) return "your folders were not found"; std::string home = u8(p); CoTaskMemFree(p);
+  auto enc = [](const std::string& s) { std::string o; char b[8]; for (unsigned char c : s) if (isalnum(c)) o += (char)c; else { snprintf(b, 8, "%%%02X", c); o += b; } return o; };
+  std::wstring w = u16("search-ms:displayname=Search%20results&crumb=System.Generic.String%3A" + enc(q) + "&crumb=location:" + enc(home)); allowFront(); SHELLEXECUTEINFOW s{}; s.cbSize = sizeof s; s.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC; s.lpFile = w.c_str(); s.nShow = SW_SHOWNORMAL; if (ShellExecuteExW(&s)) return ""; char b[48]; snprintf(b, 48, "could not search (error %lu)", GetLastError()); return b;
 }
 
 struct Win { HWND h; std::string title, cls, exe; RECT r; bool min, max; DWORD pid; };
@@ -46,15 +53,38 @@ inline bool isAppWindow(HWND h) {
 inline bool webInside(HWND h) { wchar_t c[64] = L""; GetClassNameW(h, c, 64); if (!wcsncmp(c, L"Chrome_WidgetWin", 16) || !wcsncmp(c, L"Mozilla", 7)) return true; bool f = false; EnumChildWindows(h, [](HWND k, LPARAM p) -> BOOL { wchar_t n[64] = L""; GetClassNameW(k, n, 64); if (wcsncmp(n, L"Chrome_", 7)) return TRUE; *(bool*)p = true; return FALSE; }, (LPARAM)&f); return f; }
 inline Win describe(HWND h) { Win w; w.h = h; wchar_t b[512] = L""; GetWindowTextW(h, b, 512); w.title = u8(b); GetClassNameW(h, b, 512); w.cls = u8(b); w.pid = 0; GetWindowThreadProcessId(h, &w.pid); w.exe = exeOf(w.pid); w.r = frameOf(h); w.min = IsIconic(h); w.max = IsZoomed(h); return w; }
 inline std::vector<Win> listWindows() { std::vector<Win> v; EnumWindows([](HWND h, LPARAM lp) -> BOOL { if (isAppWindow(h)) ((std::vector<Win>*)lp)->push_back(describe(h)); return TRUE; }, (LPARAM)&v); return v; }
+// The taskbar, or a window that is there but not shown. Windows hands the keyboard to one of these when another window lets go of it; nobody works in them.
+inline bool isNobody(HWND h) { wchar_t c[64] = L""; GetClassNameW(h, c, 64); if (!wcscmp(c, L"Shell_TrayWnd") || !wcscmp(c, L"Shell_SecondaryTrayWnd")) return true; int cl = 0; return SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cl, sizeof cl)) && cl; }
+inline std::atomic<HWND> g_lastFront{nullptr};  // the last window that was really in front: the person was working there before our own bar took the keyboard
+inline void noteFront(HWND h) { if (h && !isOwn(h) && IsWindowVisible(h) && !isNobody(h) && isAppWindow(GetAncestor(h, GA_ROOT))) g_lastFront = GetAncestor(h, GA_ROOT); }
 // The window the person is working in, looking through our own overlay.
-inline HWND frontWindow() { HWND h = GetForegroundWindow(); if (h && !isOwn(h) && IsWindowVisible(h)) return GetAncestor(h, GA_ROOT); struct S { HWND r; } s{nullptr}; EnumWindows([](HWND w, LPARAM lp) -> BOOL { if (isAppWindow(w) && !IsIconic(w)) { ((S*)lp)->r = w; return FALSE; } return TRUE; }, (LPARAM)&s); return s.r; }
+inline HWND frontWindow() {
+  HWND h = GetForegroundWindow(); if (h && !isOwn(h) && IsWindowVisible(h) && !isNobody(h)) { noteFront(h); return GetAncestor(h, GA_ROOT); }
+  HWND b = g_lastFront; if (b && IsWindow(b) && isAppWindow(b) && !IsIconic(b)) return b; struct S { HWND r; } s{nullptr}; EnumWindows([](HWND w, LPARAM lp) -> BOOL { if (isAppWindow(w) && !IsIconic(w)) { ((S*)lp)->r = w; return FALSE; } return TRUE; }, (LPARAM)&s); return s.r; }
+// An open Start menu (or its search) stays on top of everything and takes whatever is typed. It is closed the way a person would do it, before another window is brought to the front.
+inline bool isStart(HWND h) { if (!h) return false; wchar_t c[64] = L""; GetClassNameW(h, c, 64); if (wcscmp(c, L"Windows.UI.Core.CoreWindow")) return false; std::string e = describe(h).exe; for (auto& x : e) x = (char)tolower((unsigned char)x); return e == "startmenuexperiencehost.exe" || e == "searchhost.exe" || e == "searchapp.exe" || e == "searchui.exe"; }
+inline void closeStart() {
+  for (WORD vk : {(WORD)VK_ESCAPE, (WORD)VK_LWIN}) {
+    if (!isStart(GetForegroundWindow())) return; INPUT i[2]{}; i[0].type = i[1].type = INPUT_KEYBOARD; i[0].ki.wVk = i[1].ki.wVk = vk; i[1].ki.dwFlags = KEYEVENTF_KEYUP; if (vk == VK_LWIN) { i[0].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY; i[1].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY; } i[0].ki.dwExtraInfo = i[1].ki.dwExtraInfo = SLIP_MAGIC; SendInput(2, i, sizeof(INPUT));
+    for (int k = 0; k < 50 && isStart(GetForegroundWindow()); k++) Sleep(5);
+  }
+}
 inline bool toFront(HWND h) {
-  if (!IsWindow(h)) return false; if (IsIconic(h)) ShowWindow(h, SW_RESTORE); if (GetForegroundWindow() == h) return true;
+  if (!IsWindow(h)) return false; if (IsIconic(h)) ShowWindow(h, SW_RESTORE); if (GetForegroundWindow() == h) return true; if (!isStart(h)) closeStart();
   DWORD me = GetCurrentThreadId(), fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), th = GetWindowThreadProcessId(h, nullptr); bool a = fg && fg != me && AttachThreadInput(me, fg, TRUE), b = th && th != me && th != fg && AttachThreadInput(me, th, TRUE);
   BringWindowToTop(h); SetForegroundWindow(h); if (a) AttachThreadInput(me, fg, FALSE); if (b) AttachThreadInput(me, th, FALSE);
   if (GetForegroundWindow() != h) { INPUT i[2]{}; i[0].type = i[1].type = INPUT_KEYBOARD; i[0].ki.wVk = i[1].ki.wVk = VK_LMENU; i[1].ki.dwFlags = KEYEVENTF_KEYUP; i[0].ki.dwExtraInfo = i[1].ki.dwExtraInfo = SLIP_MAGIC; SendInput(1, &i[0], sizeof(INPUT)); SetForegroundWindow(h); SendInput(1, &i[1], sizeof(INPUT)); }  // Windows allows it while Alt is down
   for (int k = 0; k < 20 && GetForegroundWindow() != h; k++) Sleep(5); return GetForegroundWindow() == h;
 }
+// What is typed must land in the window they work in, also right after the keyboard was with our own bar, the taskbar or nobody.
+inline void keysToFront() { HWND f = GetForegroundWindow(); if (f && !isOwn(f) && !isNobody(f)) return; HWND w = frontWindow(); if (w) toFront(w); }
+// A program that was just started does not always get the keyboard: Windows may only let it blink in the taskbar, and an open Start menu stays on top of it.
+// Call before() first; after() then brings the new window to the front if that has not happened by itself, unless they went to another window meanwhile.
+struct Follow {
+  std::shared_ptr<std::set<HWND>> had = std::make_shared<std::set<HWND>>(); HWND from = nullptr;
+  void before() { closeStart(); for (auto& w : listWindows()) had->insert(w.h); from = GetForegroundWindow(); }
+  void after() { std::thread([had = had, from = from, ep = t_epoch] { t_epoch = ep; HWND n = nullptr; double t0 = nowMs(), seen = 0; while (nowMs() - t0 < 6000 && !stopped()) { HWND f = GetForegroundWindow(); if (!n) { struct S { std::set<HWND>* had; HWND r; } s{had.get(), nullptr}; EnumWindows([](HWND w, LPARAM lp) -> BOOL { auto* s = (S*)lp; if (!s->had->count(w) && isAppWindow(w) && !IsIconic(w)) { s->r = w; return FALSE; } return TRUE; }, (LPARAM)&s); if (s.r) { n = s.r; seen = nowMs(); } } if (n) { if (f == n || !IsWindow(n)) return; if (f && f != from && !isOwn(f) && !isNobody(f)) return; if (nowMs() - seen > 90) { toFront(n); return; } } Sleep(12); } }).detach(); }
+};
 inline std::string windowDo(HWND h, const std::string& what, const RECT& work) {
   if (!IsWindow(h)) return "no such window";
   if (what == "close") { PostMessageW(h, WM_CLOSE, 0, 0); return ""; } if (what == "minimize" || what == "min") { ShowWindow(h, SW_MINIMIZE); return ""; } if (what == "maximize" || what == "max") { ShowWindow(h, SW_MAXIMIZE); return ""; } if (what == "restore") { ShowWindow(h, SW_RESTORE); return ""; } if (what == "focus") return toFront(h) ? "" : "Windows would not bring it to the front";

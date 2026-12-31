@@ -1,13 +1,24 @@
 // Carries out actions, and keeps an up-to-date view of the screen ready so that nobody has to wait for one.
-const { listThings } = require('./prompt'); const { resolvePlace, findOnScreen } = require('./intents'); const { norm } = require('./words');
+const { listThings } = require('./prompt'); const { findOnScreen } = require('./intents'); const { resolvePlace, isIn, plain, BROWSER } = require('./where'); const { seek } = require('./look'); const { norm } = require('./words');
 const { CHAT } = require('./guard'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Which thing on the screen is the search box of this app? Not the address bar of a browser, and not the box in which a message is written.
+const LOOKING = /\b(?:search|find|look for|filter|what do you want to (?:play|listen))|suchen|recherche|buscar|cerca|zoeken|pesquisar|поиск|بحث|खोज|搜索|検索|검색/i, ADDRESS = /address|web ?address|\burl\b|location bar/i, WRITING = /message|compose|reply|comment|write|chat with/i;
+function searchBox(els, p) {
+  let b = null; for (const e of els) { if (e.off || e.w < 12 || e.h < 10) continue; const n = `${e.n || ''} ${e.r === 'field' ? e.v || '' : ''}`, box = /^(?:field|dropdown)$/.test(e.r); if (!LOOKING.test(n) || ADDRESS.test(n) || (!box && !/^(?:button|link|tab|item|splitbutton|menu)$/.test(e.r)) || (!box && (e.n || '').length > 40)) continue; const s = (box ? 3 : 1) + (/chat|conversation|message|start|setting/i.test(n) ? 0.5 : 0) + (/web|google|bing/i.test(n) && p.kind !== 'site' ? -1.5 : 0) + (e.f ? 0.6 : 0) - e.y / 4000 - (box ? 0 : e.x / 9000); if (!b || s > b.s) b = { e, s }; } return b && b.e;
+}
 
 class Hands {
   constructor(link, { size = [1280, 800], onCursor = () => {}, log = () => {} } = {}) {
     this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.ripe = new Set();
     link.on('change', () => { this.dirty = true; this.changeT = performance.now(); if (this.alive) { clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.look().catch(() => {}), 60); } });
   }
-  async begin() { this.apps = (await this.link.request({ op: 'apps' }, 20000).catch(() => ({ apps: [] }))).apps || []; await this.refreshWindows(); }
+  async begin() { await this.refreshApps(true); await this.refreshWindows(); }
+  // Which apps are installed. Read again when a session starts, so that a program that came in the meantime is known too, and its website is not opened instead.
+  async refreshApps(now) {
+    if (this.reading || (!now && performance.now() - this.appsT < 60000)) return; this.reading = true; const r = await this.link.request({ op: 'apps' }, 20000).catch(() => null); this.reading = false; const l = (r && r.ok && r.apps) || []; this.appsT = performance.now();
+    if (l.length && (l.length !== this.apps.length || l.some((a, i) => a.n !== this.apps[i].n || a.a !== this.apps[i].a))) { this.apps = l; if (this.onApps) this.onApps(l); }
+  }
   async refreshWindows() { this.windows = (await this.link.request({ op: 'windows' }).catch(() => ({ wins: [] }))).wins || []; return this.windows; }
   async watch(on) { if (this.watching === on) return; this.watching = on; if (on) this.ripe.clear();  /* browsers switch the list off again when nobody has asked for a while */ await this.link.request({ op: 'watch', on }).catch(() => {}); }
 
@@ -85,7 +96,7 @@ class Hands {
   // a: action from the AI or the instant layer. v: the view its numbers refer to.
   async do(a, v = this.view) {
     if (/^(?:click|hover|type|fill|keys|hold|scroll|drag|reflex)$/.test(a.op)) await this.outOfReach();
-    if (this.pending && /^(?:type|keys|fill|scroll|drag|hold|reflex)$/.test(a.op)) await this.arrived(); if (/^(?:open|launch|place)$/.test(a.op)) { if (this.pending && performance.now() - this.pending.t < 900) await this.arrived(900); else { this.pending = null; await this.refreshWindows(); } this.opening(); }
+    if (this.pending && /^(?:type|keys|fill|scroll|drag|hold|reflex|find)$/.test(a.op)) await this.arrived(); if (/^(?:open|launch|place)$/.test(a.op)) { if (this.pending && performance.now() - this.pending.t < 900) await this.arrived(900); else { this.pending = null; await this.refreshWindows(); } this.opening(); }
     switch (a.op) {
       case 'click': case 'hover': { const p = a.el ? { x: a.el.x + a.el.w / 2 | 0, y: a.el.y + a.el.h / 2 | 0 } : await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, a.op === 'click'); if (a.op === 'hover') return this.req({ op: 'move', x: p.x, y: p.y, ms: 0 }); return this.req({ op: 'click', x: p.x, y: p.y, button: a.button || 'left', count: a.count || 1, mods: a.mods || '', back: this.keepPointer && !a.stay }); }
       case 'type': return this.write(a.text, { deliberate: 60, balanced: 180 }[this.speed] || 0);
@@ -94,9 +105,10 @@ class Hands {
       case 'hold': return this.req({ op: 'hold', combo: a.combo, ms: a.ms });
       case 'scroll': { let p = a.at && v ? await this.spot(v, a.at) : null; if (!p && v && v.ow) p = v.ow; const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[a.dir]; if (p) this.onCursor({ x: p.x, y: p.y, ms: 110 }); return this.req({ op: 'scroll', ...(p ? { x: p.x, y: p.y } : {}), dx: d[0] * a.n, dy: d[1] * a.n, gap: 5 }); }
       case 'drag': { const pts = []; for (const q of a.path) { const p = await this.spot(v, q); if (!p) throw Object.assign(new Error('a point of that drag is missing'), { known: true }); pts.push([p.x, p.y]); } let len = 0; for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); const ms = Math.min(1500, Math.max(90, len * (this.speed === 'fast' ? 0.35 : 0.9))); await this.arrive({ x: pts[0][0], y: pts[0][1] }); const last = pts[pts.length - 1]; this.onCursor({ x: last[0], y: last[1], ms, path: pts }); return this.req({ op: 'drag', path: pts, ms }, 9000); }
-      case 'open': return this.req({ op: 'open', target: a.url });
-      case 'launch': return this.req({ op: 'launch', app: a.app });
-      case 'place': { if (/^(?:https?|mailto|ms-settings|spotify):/i.test(a.what)) return this.req({ op: 'open', target: a.what }); const r = resolvePlace(a.what, { apps: this.apps }, 'app'); if (r && r.q >= 0.72) return r.kind === 'app' ? this.req({ op: 'launch', app: r.id }) : this.req({ op: 'open', target: r.url }); if (/^[\\/]{2}/.test(a.what)) throw Object.assign(new Error('addresses of other computers on the network are not opened directly'), { known: true }); if (/^[a-z]:[\\/]|^%/i.test(a.what)) return this.req({ op: 'open', target: a.what }); if (/^\S+\.\S{2,}$/.test(a.what)) return this.req({ op: 'open', target: 'https://' + a.what }); throw Object.assign(new Error(`could not find an app called ${a.what}`), { known: true }); }
+      case 'open': { const p = a.where, just = p && p.url && this.launched && this.launched.id === p.url && performance.now() - this.launched.t < 15000; if (just && this.windows.some((w) => w.front && BROWSER.test(w.exe) && isIn(w, p))) { await this.req({ op: 'keys', combo: 'ctrl+l', repeat: 1 }); await sleep(40); await this.req({ op: 'type', text: a.url }); return this.req({ op: 'keys', combo: 'enter', repeat: 1 }); }  /* "open YouTube and search for lofi": in the tab that was just opened */ this.launched = { id: a.url, t: performance.now() }; return this.req({ op: 'open', target: a.url }); }
+      case 'launch': this.launched = { id: a.app, t: performance.now() }; return this.req({ op: 'launch', app: a.app });
+      case 'find': { if (a.where) return this.find(a); const s = seek(a.place, a.text, { apps: this.apps, windows: this.windows, country: this.country }); if (!s) throw Object.assign(new Error(`there is no app or site called ${a.place} here`), { known: true }); return this.do(s, v); }
+      case 'place': { if (/^(?:https?|mailto|ms-settings|spotify):/i.test(a.what)) return this.req({ op: 'open', target: a.what }); const r = resolvePlace(a.what, { apps: this.apps, country: this.country }, 'app'); if (r && r.q >= 0.72) return r.kind === 'app' ? this.req({ op: 'launch', app: r.id }) : this.req({ op: 'open', target: r.url }); if (/^[\\/]{2}/.test(a.what)) throw Object.assign(new Error('addresses of other computers on the network are not opened directly'), { known: true }); if (/^[a-z]:[\\/]|^%/i.test(a.what)) return this.req({ op: 'open', target: a.what }); if (/^\S+\.\S{2,}$/.test(a.what)) return this.req({ op: 'open', target: 'https://' + a.what }); throw Object.assign(new Error(`could not find an app called ${a.what}`), { known: true }); }
       case 'win': { let hwnd = a.hwnd; if (a.title) { const t = norm(a.title), w = (await this.refreshWindows()).find((x) => norm(x.title).includes(t) || norm(x.exe).startsWith(t)); if (!w) throw Object.assign(new Error('no window called ' + a.title), { known: true }); hwnd = w.hwnd; } return this.req({ op: 'win', what: { min: 'minimize', max: 'maximize' }[a.what] || a.what, ...(hwnd ? { hwnd } : {}) }); }
       case 'volume': return this.req({ op: 'volume', ...(a.to !== undefined ? { to: a.to } : {}), ...(a.by !== undefined ? { by: a.by } : {}), ...(a.mute !== undefined ? { mute: a.mute } : {}) });
       case 'wait': await sleep(a.ms); return { ok: true };
@@ -106,9 +118,33 @@ class Hands {
   }
   // A rule for a colour is meant for the window they are looking at. Without this, a wallpaper of the same blue gets the clicks.
   async frontArea() { const f = await this.link.request({ op: 'front' }, 1500).catch(() => null), v = this.view; return f && f.ok && f.ww > 60 && f.wh > 60 && v ? [f.wx - v.ox, f.wy - v.oy, f.ww, f.wh] : undefined; }
+  // --- looking for something inside an app: the app comes to the front, the keyboard goes into its own search box, and the words are written there.
+  // A window of this place that is open. An installed app is preferred to a browser tab with the same name.
+  openAt(p) { const l = this.windows.filter((w) => isIn(w, p) && (!p.id || !BROWSER.test(w.exe) || (p.front && w.front) || plain(w.title) === p.key)); return l.find((w) => w.front) || l.find((w) => !w.min) || l[0] || null; }
+  async find(a) {
+    const p = a.where, n = (this.jobN = (this.jobN || 0) + 1), go = () => { if (this.jobN !== n) throw Object.assign(new Error('cancelled'), { quiet: true }); }, press = (combo) => this.req({ op: 'keys', combo, repeat: 1 }), fail = (m) => { throw Object.assign(new Error(m), { known: true }); };
+    if (p.kind === 'files' && a.text) { this.opening(); return this.req({ op: 'files', text: a.text }); } if (p.kind === 'page') { await press('ctrl+f'); if (!a.text) return { ok: true }; await sleep(140); await this.req({ op: 'type', text: a.text }); return press('enter'); }
+    if (p.kind === 'files') p.id = (resolvePlace('file explorer', { apps: this.apps }, 'app') || {}).id;
+    await this.refreshWindows(); const w = this.openAt(p), just = this.launched && this.launched.id === (p.id || p.url) && performance.now() - this.launched.t < 15000, fresh = !w;
+    if (w) { if (!w.front) await this.req({ op: 'win', what: 'focus', hwnd: w.hwnd }); } else if (!just) { if (!p.id && !p.url) fail('could not find ' + p.name); this.opening(); this.launched = { id: p.id || p.url, t: performance.now() }; await this.req(p.id ? { op: 'launch', app: p.id } : { op: 'open', target: p.url }); }
+    if (p.kind === 'files') return { ok: true };
+    /* Until it is there, moving the mouse stops nothing: only what is pressed for them can be in their way. */
+    const t0 = performance.now(), limit = fresh ? 20000 : 4000; let here = 0, box = null, tried = false; await this.busy(false);
+    try {
+      for (;;) {
+        go(); const u = await this.scan(); go(); const t = performance.now(); if (u && u.ok && isIn(u, p)) { here = here || t; if (p.kind === 'browser') break; box = searchBox(u.els, p); if (box && (box.r !== 'button' || t - here > (fresh ? 2500 : 500))) { box = { ...box, gen: u.gen }; break; } box = null; if (t - here > (fresh ? 6000 : 1200)) break; } else if (here && t - here > 400 && u && u.ok) throw Object.assign(new Error('they went somewhere else'), { quiet: true });
+        if (t - t0 > limit) fail(here ? `the search box in ${p.name} did not show up` : `${p.name} did not open`); await sleep(60);
+      }
+    } finally { if (this.jobN === n) await this.busy(true); }
+    this.pending = null; this.dirty = true; if (p.kind === 'browser') { if (!a.text) return { ok: true }; await press('ctrl+t'); await sleep(160); await this.req({ op: 'type', text: a.text }); return press('enter'); }
+    let on = null; const inBox = async () => { for (let k = 0; k < 9; k++) { go(); const u = await this.scan(), f = on = u && u.ok && u.els.find((e) => e.f) || null; if (f && (LOOKING.test(`${f.n || ''} ${f.v || ''}`) || (box && f.r === box.r && Math.abs(f.x - box.x) < 60 && Math.abs(f.y - box.y) < 40) || (tried && /^(?:field|dropdown)$/.test(f.r) && !WRITING.test(f.n || '')))) return true; await sleep(40); } return false; };
+    let ok = false; if (box) { const q = await this.link.request({ op: 'where', i: box.i, gen: box.gen }, 600).catch(() => null), b = q && q.ok ? q : box, at = { x: Math.round(b.x + Math.min(b.w / 2, 120)), y: Math.round(b.y + b.h / 2) }; await this.arrive(at, true); await this.req({ op: 'click', x: at.x, y: at.y, button: 'left', count: 1, mods: '', back: this.keepPointer }); if (box.r === 'button') tried = true; ok = await inBox(); }
+    if (!ok) { tried = true; await press(p.keys || 'ctrl+f'); ok = await inBox(); if (!ok && (!p.keys || box || (on && WRITING.test(on.n || '')))) fail(`the search box in ${p.name} did not show up`); }  /* some apps do not say what is in them: there the keys have to be trusted */
+    if (a.text) { await press('ctrl+a'); await this.req({ op: 'type', text: a.text }); if (p.enter) await press('enter'); } return { ok: true, empty: !a.text };
+  }
   settle({ quiet = 90, max = 2500, after = 220, cells = 2 } = {}) { return this.link.request({ op: 'settle', quiet, max, after, cells }, max + 2000).catch(() => null); }
   zoom(v, b) { return this.link.request({ op: 'shot', w: 1100, h: 800, q: 0.8, crop: b.map((n) => Math.round(n * v.k)) }).then((r) => (r.ok ? r.img : null)); }
-  cancel() { return this.link.request({ op: 'cancel' }).catch(() => {}); }
+  cancel() { this.jobN = (this.jobN || 0) + 1; return this.link.request({ op: 'cancel' }).catch(() => {}); }
   busy(on) { return this.link.request({ op: 'busy', on }).catch(() => {}); }
   arm(on) { return this.link.request({ op: 'arm', on }).catch(() => {}); }
 }

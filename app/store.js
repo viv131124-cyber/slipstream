@@ -1,6 +1,6 @@
 // Settings, the Claude key (encrypted by Windows for this user only), spending and history. All of it stays on this computer.
 const fs = require('fs'), path = require('path');
-const DEF = { consent: 0, model: 'quick', speed: 'fast', custom: '', mic: '', shortcut: 'Control+Shift+Space', start: 'voice', keepFocus: true, showWords: false, login: false, history: true, pos: null };
+const DEF = { consent: 0, model: 'quick', speed: 'fast', wait: 'normal', custom: '', mic: '', shortcut: 'Control+Shift+Space', start: 'voice', keepFocus: true, showWords: false, login: false, history: true, pos: null };
 const PRICE = { 'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-6': [2, 10], 'claude-opus-5-6': [4, 20] };  // dollars per million tokens
 class Store {
   constructor(dir, safe) { this.dir = dir; this.safe = safe; fs.mkdirSync(dir, { recursive: true }); this.s = { ...DEF, ...this.read('settings.json', {}) }; this.h = this.read('history.json', []); this.m = this.read('spend.json', {}); }
@@ -15,4 +15,5 @@ class Store {
   log(e) { if (!this.s.history) return; this.h.unshift({ t: Date.now(), ...e }); this.h.length = Math.min(this.h.length, 200); clearTimeout(this.ht); this.ht = setTimeout(() => this.write('history.json', this.h), 800); }
   forget() { this.h = []; this.write('history.json', []); }
 }
-module.exports = { Store };
+const CONSENT = 2;  // the version of the notice "Before you start": raised when more is sent than before
+module.exports = { Store, CONSENT };

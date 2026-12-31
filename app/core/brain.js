@@ -33,7 +33,7 @@ class Brain {
     const marked = { role: 'user', content: a.turn.content.map((c, i, all) => (i === all.length - 1 ? { ...c, cache_control: { type: 'ephemeral' } } : c)) };
     /* Nothing at all for a while means that the line is dead: say so instead of waiting for a minute. */
     let late = false, dog = null; const wake = (ms) => { clearTimeout(dog); dog = setTimeout(() => { late = true; a.ctl.abort(); }, ms); }; wake(this.patience || 15000);
-    const req = { model: m.id, max_tokens: m.max, stream: true, system: [{ type: 'text', text: SYSTEM + (m.fast ? FAST : ''), cache_control: { type: 'ephemeral' } }], messages: [...this.history, marked], thinking: m.thinking, output_config: { effort: m.effort }, ...(m.speed ? { speed: m.speed } : {}) };
+    const req = { model: m.id, max_tokens: m.max, stream: true, system: [{ type: 'text', text: SYSTEM + (m.fast ? FAST : '') + (this.about || ''), cache_control: { type: 'ephemeral' } }], messages: [...this.history, marked], thinking: m.thinking, output_config: { effort: m.effort }, ...(m.speed ? { speed: m.speed } : {}) };
     try {
       const s = m.fallback ? await this.client.beta.messages.create({ ...req, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal: a.ctl.signal }) : await this.client.messages.create(req, { signal: a.ctl.signal }); let stop = null, usage = {};
       for await (const e of s) {

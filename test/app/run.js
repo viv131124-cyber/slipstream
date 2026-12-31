@@ -11,7 +11,7 @@ function speak(text, voice) { const c = clip(text, voice), x = new Float32Array(
 const said = {}; let M; const reply = ({ text, said: s }) => { for (const [k, f] of Object.entries(said)) if (new RegExp(k, 'i').test(s || '') || (!s && k === M.last)) { M.last = k; return f(text); } return 'say I did not get that.\ndone'; };
 const PORT = 18000 + (process.pid % 20000); const ready = mock({ first: 420, perToken: 5, script: reply, port: PORT }).then((m) => { M = m; });
 {
-  const data = path.join(dir, 'data'); fs.rmSync(data, { recursive: true, force: true }); fs.mkdirSync(data, { recursive: true }); fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ consent: 1, start: 'voice', history: true })); fs.writeFileSync(live, wav(new Float32Array(RATE))); Object.assign(process.env, { SLIP_HIDDEN: '1', SLIP_DATA: data, SLIP_KEY: 'sk-ant-test', SLIP_API: 'http://127.0.0.1:' + PORT }); require('../../app/main.js');
+  const data = path.join(dir, 'data'); fs.rmSync(data, { recursive: true, force: true }); fs.mkdirSync(data, { recursive: true }); fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ consent: 2, start: 'voice', history: true })); fs.writeFileSync(live, wav(new Float32Array(RATE))); Object.assign(process.env, { SLIP_HIDDEN: '1', SLIP_DATA: data, SLIP_KEY: 'sk-ant-test', SLIP_API: 'http://127.0.0.1:' + PORT }); require('../../app/main.js');
 }
 async function boot() {
   await ready; const t = performance.now(); const s = await until(() => global.slip && slip.engine && slip.state().earReady && slip.state().helperUp && slip.engine.hands.apps.length, 30000); if (!s) { console.log(global.slip ? slip.lines.join('\n') : 'no app'); throw new Error('the app did not get ready'); } return performance.now() - t;

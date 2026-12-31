@@ -14,22 +14,23 @@
     <div class="row" id="r-key"><i></i><div><b>Claude</b><span></span></div><button id="keychg" class="mini">Change</button></div>
     <form id="keyform" hidden><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="Claude API key"><button class="mini go">Save</button><p>The key is encrypted by Windows and stays on this PC. Get one at <a href="https://platform.claude.com/settings/keys" target="_blank">platform.claude.com</a>. Use is billed to that account.</p><p id="keymsg" role="alert"></p></form>
     <h2>Things to try</h2>
-    <ul id="try"><li>“Open Notepad and type hello there”</li><li>“Scroll down”, “next tab”, “close the window”</li><li>“Find a cheap flight to Rome in March”</li><li>“What does this page say about refunds?”</li><li>“Point at the button that exports this”</li></ul>
+    <ul id="try"><li>“Open Notepad and type hello there”</li><li>“Scroll down”, “next tab”, “close the window”</li><li>“Search for my messages from Andrew in WhatsApp”</li><li>“Find a cheap flight to Rome in March”</li><li>“What does this page say about refunds?”</li><li>“Point at the button that exports this”</li></ul>
   </section>
   <section id="set" hidden>
     <label class="opt"><div><b>Model speed</b><span>Fastest suits most things. Careful thinks longer before each step.</span></div><div class="seg" data-k="model"><button data-v="quick">Fastest</button><button data-v="careful">Careful</button></div></label>
     <label class="opt"><div><b>Action speed</b><span>Slower lets you follow every click.</span></div><div class="seg" data-k="speed"><button data-v="deliberate">Deliberate</button><button data-v="balanced">Balanced</button><button data-v="fast">Fast</button></div></label>
+    <label class="opt"><div><b>Waits for you to finish</b><span>Longer suits you if you pause in the middle of a sentence. Short commands stay fast.</span></div><div class="seg" data-k="wait"><button data-v="short">Short</button><button data-v="normal">Normal</button><button data-v="long">Long</button></div></label>
     <label class="opt"><div><b>Shortcut</b><span id="shmsg">Starts and stops a session from anywhere.</span></div><button id="short" class="mini"></button></label>
     <label class="opt col"><div><b>About you and how you like things</b><span>For example: “My email is in Outlook. Write in British English.” Claude reads this with every request.</span></div><textarea id="custom" rows="3" maxlength="1500"></textarea></label>
     <label class="opt"><div><b>Keep the typing bar ready</b><span>After each request the cursor goes back to it, unless you have moved on.</span></div><input type="checkbox" data-c="keepFocus"></label>
-    <label class="opt"><div><b>Show what it hears</b><span>Your words appear under the orb while you talk.</span></div><input type="checkbox" data-c="showWords"></label>
+    <label class="opt"><div><b>Show what it hears</b><span>Your words appear under the logo while you talk.</span></div><input type="checkbox" data-c="showWords"></label>
     <label class="opt"><div><b>Start with Windows</b><span>Waits quietly in the tray.</span></div><input type="checkbox" data-c="login"></label>
     <label class="opt"><div><b>Keep a history</b><span>Only on this PC.</span></div><input type="checkbox" data-c="history"></label>
   </section>
   <section id="past" hidden><div id="spend"></div><div id="list"></div><button id="forget" class="mini">Clear history</button></section>
 </main>
 <div id="first" hidden><div><h2>Before you start</h2><ol>
-  <li><b>It sees your screen.</b> While a session is on, pictures of your screen go to Claude (Anthropic) so it can decide what to do. Close anything private first.</li>
+  <li><b>It sees your screen.</b> While a session is on, pictures of your screen and the names of your apps and open windows go to Claude (Anthropic) so it can decide what to do. Close anything private first.</li>
   <li><b>Your voice stays here.</b> Speech is turned into text on this PC. Only the words are sent.</li>
   <li><b>It can get things wrong.</b> It asks before it sends, pays or deletes, and it never types passwords or card numbers. Still, keep an eye on it.</li>
   <li><b>You always win.</b> Move the mouse, say “stop”, or press Esc twice, and it stops at once.</li></ol><button id="agree" class="big">I understand</button></div></div>

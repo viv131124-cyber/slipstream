@@ -1,18 +1,22 @@
 // Decides when to act on what is being said. Listener events in; actions, dictation and AI requests out.
 const { parse } = require('./intents'); const { norm } = require('./words'); const { tidy, OPEN } = require('./tidy');
-const sig = (s) => s.op + '|' + (s.combo || s.what || s.app || s.url || s.dir || (s.el && s.el.i) || s.to || s.by || s.mute || s.yes || '') + '|' + (s.repeat || 1);
+const sig = (s) => s.op + '|' + (s.where && s.op !== 'open' ? s.where.name + '/' + s.text : '') + (s.combo || s.what || s.app || s.url || s.dir || (s.el && s.el.i) || s.to || s.by || s.mute || s.yes || '') + '|' + (s.repeat || 1);
 const count = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
 const OPEN_END = /(?:\b(?:and|then|or|but|to|the|a|an|of|for|with|in|on|at|from|my|your|is|are|that|which|because|so|if|when|like|about|by|as|um+|uh+|called|named|saying|says|write|say|make|put|add)|,)$/i;
+// ... but these are finished: "until I say so", "zoom in", "turn it on", "undo that".
+const CLOSED = /\b(?:(?:say|says|said|think|do|did|even|hope|or|not|guess|believe) so|(?:log|sign|zoom|plug|fill|check|come|go|turn (?:it|this|that|them)|switch it|carry|move|keep|hold|hang) (?:me )?(?:in|on)|(?:do|like|close|open|delete|remove|undo|stop|with|than|after|before|see|show me|read|send|click|save|fix|change|copy|play|about) that)$/i;
 
 // The second reading of a very short phrase (see carrier.js): what it means when it is one of these words and nothing else. The other spellings are how the word is often misheard on its own.
 const SHORT = {}; const heardAs = (w, l, play) => { for (const x of l.split(' ')) SHORT[x] = { w, play }; };
 heardAs('up', 'up'); heardAs('left', 'left lift lived laughed'); heardAs('down', 'down'); heardAs('right', 'right write'); heardAs('stop', 'stop stomp'); heardAs('undo', 'undo undue'); heardAs('redo', 'redo'); heardAs('down', 'don dont dumb dum dawn done', true); heardAs('right', 'ride rides rite', true); heardAs('left', 'lif lefty', true); heardAs('up', 'ub', true);
 const PLAYFUL = /\b(?:2048|snake|tetris|pac-?man|sokoban|maze|crossy|chess|slide show|slideshow|presenter view|games?)\b/i;
 const ARROW = /^(?:left|right|up|down)$/;
+// What could still go on in a way that changes everything ("search for my messages" ... "in WhatsApp") waits until the sentence is really over.
+const WHOLE = 650;
 
 class Voice {
   // h: { ctx() , fire(step), typeStart(), typeMore(text), typeFix(back, text), typeEnd(), think(text, {hold}), release(text), drop(), consume(t), heard(text, final), now() }
-  constructor(h) { this.h = h; this.clear(); this.typed = null; this.saidT = 0; }
+  constructor(h) { this.h = h; this.slow = 1; this.clear(); this.typed = null; this.saidT = 0; }
   clear() { this.hist = []; this.fired = []; this.prefix = ''; this.spec = null; this.waitT = 0; this.lastText = ''; this.lastAt = 0; this.words = []; }
   full(t) { return (this.prefix + ' ' + t).trim(); }
 
@@ -37,11 +41,12 @@ class Voice {
   act(e, p, prev) {
     const n = p.steps.length; let i = this.fired.length;
     if (this.typed === null && this.fired.length && !n && !p.rest) return;
+    const pair = n === 2 && !p.rest && !this.inPlay() && p.steps.every((s) => ARROW.test(s.combo || '')); /* outside a game two arrow words wait for quiet like one does: "write a ..." is heard as "right up" for a moment */
     for (; i < n; i++) {
-      const s = p.steps[i], last = i === n - 1 && !p.rest; if (s.op === 'type') { this.dictate(s, e, prev && prev.p.steps[i], n > i + 1); if (n > i + 1 && e.quiet < 200 && !e.end) return; continue; }
+      const s = p.steps[i], last = i === n - 1 && !p.rest; if (s.op === 'type') { this.dictate(s, e, prev && prev.p.steps[i], n > i + 1); if (n > i + 1) { if (e.quiet < 200 && !e.end) return; this.endType(); this.fired.push(sig(s)); /* it counts as done, or what comes after it would be done once per reading */ } continue; }
       const same = prev && prev.sigs[i] === sig(s); let go; const q = Math.max(e.quiet, 0);
-      const arrow = ARROW.test(s.combo || ''), lone = arrow && !s.words && n === 1, hush = last ? this.hush(s) : 0;
-      if (e.end) go = true; else if (hush) go = q >= hush && same || q >= hush + 60; else if ((lone || s.op === 'control' && s.what === 'stop') && e.sure) go = true; else if (!last && arrow && !this.inPlay()) go = same && prev.sigs[i + 1] === sig(p.steps[i + 1]);  /* "write it" can be heard as "right up" for a moment: a row of arrow words has to be read the same way twice */ else if (!last) go = same && s.pace !== 'careful' || same && q >= 200; else if (s.pace === 'eager') go = same || q >= 50; else if (s.pace === 'normal') go = q >= 100 && same || q >= 140; else go = q >= 240 && same;
+      const arrow = ARROW.test(s.combo || ''), lone = arrow && !s.words && n === 1, hush = last ? this.hush(s) : pair ? this.hush(p.steps[1]) : 0, then = p.steps[i + 1];
+      if (e.end) go = true; else if (hush) go = q >= hush && same || q >= hush + 60; else if ((lone || s.op === 'control' && s.what === 'stop') && e.sure) go = true; else if (!last && arrow && !this.inPlay()) go = same && (then ? prev.sigs[i + 1] === sig(then) : norm(prev.p.rest).split(' ')[0] === norm(p.rest).split(' ')[0]);  /* what follows an arrow word has to be read the same way twice */ else if (!last) go = same && s.pace !== 'careful' || same && q >= 200; else if (s.pace === 'eager') go = same || q >= 50; else if (s.pace === 'normal') go = q >= 100 && same || q >= 140; else if (s.pace === 'whole') go = q >= WHOLE * this.slow; else go = q >= 240 && same;
       if (s.partial) go = false; if (!go) return this.settle(e, p); this.fired.push(sig(s)); if (ARROW.test(s.combo || '')) this.arrowT = this.h.now(); this.h.fire(s, { text: e.text, at: e.at });
     }
     this.settle(e, p);
@@ -69,12 +74,13 @@ class Voice {
     if (p.rest || !p.done) this.early(text);
   }
   // How long a silence means "finished", given how the sentence sounds so far.
-  patience(text) { const t = text.trim(); if (OPEN_END.test(t.replace(/[.\s]+$/, ''))) return 1100; if (/[.?!]$/.test(t)) return 330; return count(t) <= 2 ? 620 : 460; }
+  // The AI is already working on it during this time, so most of the wait costs nothing.
+  patience(text) { const t = text.trim(); const e = t.replace(/[.\s]+$/, ''); return this.slow * (OPEN_END.test(e) && !CLOSED.test(e) ? 1300 : /[.?!]$/.test(t) ? 420 : count(t) <= 2 ? 700 : 600); }
   // Called often with the current silence, in ms: by the speech detector, and by the loudness of the sound. The detector sometimes loses a voice for a moment
   // in the middle of a word, so a short silence only counts when the sound has gone quiet too.
   tick(silent, quiet = silent) {
     if (this.lastText && this.spec && silent >= this.patience(this.lastText)) { this.finishNow(); return true; }
-    if (this.lastText && silent >= 110 && !this.spec) { const h = this.hist[this.hist.length - 1]; if (h && !h.p.rest && h.p.steps.length) { const s = h.p.steps[h.p.steps.length - 1]; const hush = this.hush(s), need = s.op === 'type' ? 700 : s.pace === 'careful' ? 260 : Math.max(150, hush); if (silent >= need && (quiet >= (hush || 120) || silent >= need + 200)) { this.act({ text: this.lastText, words: this.words, at: this.lastAt + 0.3, quiet: silent, silent, end: silent >= Math.max(need, 300) || s.op !== 'type' }, h.p, h); return true; } } }
+    if (this.lastText && silent >= 110 && !this.spec) { const h = this.hist[this.hist.length - 1]; if (h && !h.p.rest && h.p.steps.length) { const s = h.p.steps[h.p.steps.length - 1]; const hush = this.hush(s), need = s.op === 'type' ? 200 : s.pace === 'whole' ? WHOLE * this.slow : s.pace === 'careful' ? 260 : Math.max(150, hush); if (silent >= need && (quiet >= (hush || 120) || silent >= need + 200)) { this.act({ text: this.lastText, words: this.words, at: this.lastAt + 0.3, quiet: silent, silent, end: s.op !== 'type' }, h.p, h); return true;  /* dictation ends with the phrase itself, not here: whatever is not written yet is written now, and nothing twice */ } } }
     return false;
   }
   finishNow() { const t = this.spec; this.h.heard(t, true); this.h.release(t); this.h.consume(this.h.now() / 1000 + 1e6); this.clear(); }

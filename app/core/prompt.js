@@ -12,6 +12,8 @@ hold right 800      keep a key down for that many milliseconds
 scroll down 5       up, down, left or right. "at 12" scrolls that thing.
 drag 100,200 400,200
 open Notepad        open an app, a site or an address
+search WhatsApp for Andrew
+                    look for something with an app's or site's own search box. Works with any app, with sites like YouTube, with files (their own files) and with web.
 window close        close, minimize, maximize, left, right, or focus <title>
 volume 40
 wait 0.5            only when something needs time
@@ -34,8 +36,10 @@ HOW TO WORK
 - You may go on with things that your last action brings up, if you know what they are called: click 12, then fill "Subject" Lunch on Friday. I wait until they are there. Not sure of the names? Then look.
 - open waits until the app or page is there. Then look before you use it, unless all you need is to type into a fresh Notepad or similar.
 - Do only what was asked, then stop. If you can see it already happened, do not do it again.
+- Use the app they name. Their messages, files, songs and mail are in apps, never on the web: "my messages in WhatsApp" means search WhatsApp. Search the web only for things anyone could find there. They may be working in one app and mean another: open it.
 - Copy names, numbers and amounts exactly as given. After filling in numbers, look and check them.
 - If something fails twice, try another way. If you are stuck or it is unclear which one they mean, use say to ask, then done.
+- What they said was turned into text by a computer, so a name can be spelled wrong: "varts app" is WhatsApp. Go by what makes sense with the screen and the installed apps.
 - They may talk while you work. The newest words win.
 
 SAFETY
@@ -52,8 +56,11 @@ const ROLE = { splitbutton: 'button', other: 'thing', custom: 'thing' };
 function listThings(els, map, max = 170) {
   const out = []; let texts = 0; for (const e of els) { if (out.length >= max) break; const c = map(e.x + e.w / 2, e.y + e.h / 2); if (!c) continue; if (e.r === 'text' && (!e.n || ++texts > 60)) continue; let s = `${e.i} ${ROLE[e.r] || e.r} ${e.n || ''}`.trimEnd(); if (e.v) s += ` = "${e.v}"`; const f = []; if (e.f) f.push('focused'); if (e.e) f.push(e.e); if (e.s === 1) f.push('on'); if (e.s === 0) f.push('off'); if (e.off) f.push('disabled'); if (f.length) s += ` (${f.join(', ')})`; out.push(`${s} @${c.x},${c.y}`); } return out.join('\n');
 }
-function turnText({ said, did, screen, note, custom, since }) {
+// Which apps are on this PC. The names of tools that come along with other programs are left out.
+const JUNK = /uninstall|help|read ?me|manual|documentation|release notes|website|web site|license|licence|administrative|odbc|iscsi|event viewer|component services|registry|print management|system (?:configuration|information)|character map|defragment|recovery|debuggable|x86|x64|sdk|developer (?:command|powershell)|speech recognition|magnifier|narrator|on-screen keyboard|voice access|live captions|steps recorder|wmi|resource monitor|performance monitor|task scheduler|disk cleanup|remote desktop|fax|dfrgui/i;
+function aboutPc(apps) { const n = [...new Set((apps || []).map((a) => a.n.replace(/[<>\n]/g, '').trim()).filter((x) => x && x.length < 40 && !JUNK.test(x)))].slice(0, 110); return n.length ? `\n\n<installed_apps>\n${n.join(', ')}\n</installed_apps>` : ''; }
+function turnText({ said, did, screen, note, custom, since, windows }) {
   const p = []; if (custom) p.push(`<preferences>\n${custom}\n</preferences>`); if (said) p.push(`<person>${said.replace(/[<>]/g, '')}</person>`); if (did && did.length) p.push(`<already_done>${did.join('; ')}</already_done>`); if (note) p.push(`<result>${note}</result>`);
-  if (screen) p.push(`<screen app="${screen.exe || ''}" window="${(screen.title || '').replace(/["<>]/g, '').slice(0, 90)}" picture="${screen.w}x${screen.h}">\n${screen.list}\n</screen>`); if (since) p.push(since); return p.join('\n');
+  if (screen) p.push(`<screen app="${screen.exe || ''}" window="${(screen.title || '').replace(/["<>]/g, '').slice(0, 90)}" picture="${screen.w}x${screen.h}">\n${screen.list}\n</screen>`); const more = said && windows ? windows.filter((w) => !w.front && w.title && !(screen && w.title === screen.title)).slice(0, 8).map((w) => w.title.replace(/[<>\n]/g, '').slice(0, 60)) : []; if (more.length) p.push(`<other_open_windows>\n${more.join('\n')}\n</other_open_windows>`); if (since) p.push(since); return p.join('\n');
 }
-module.exports = { SYSTEM, FAST, listThings, turnText };
+module.exports = { SYSTEM, FAST, listThings, turnText, aboutPc };

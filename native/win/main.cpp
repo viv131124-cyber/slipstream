@@ -123,7 +123,7 @@ static Focus g_focus;
 // --- hands
 static void actRun(Json& j) {
   const std::string& op = j["op"].str(); int id = j["id"].i(); std::string err; double t0 = nowMs(); W w; w.k("ok").v(true);
-  bool asks = op == "apps" || op == "windows" || op == "own" || op == "pointer" || op == "front" || op == "boost" || op == "at"; if (!asks && stopped()) return fail(id, "cancelled"); if (!asks) beforeAct(); if (op == "type" || op == "keys" || op == "click" || op == "scroll" || op == "drag") letGo();
+  bool asks = op == "windows" || op == "own" || op == "pointer" || op == "front" || op == "boost" || op == "at"; if (!asks && stopped()) return fail(id, "cancelled"); if (!asks) beforeAct(); if (op == "type" || op == "keys" || op == "click" || op == "scroll" || op == "drag") letGo(); if (op == "type" || op == "keys" || op == "hold") keysToFront();
   double ms = j["ms"].num(0); int x = j["x"].i(), y = j["y"].i();
   if (op == "move") { if (!glide(x, y, ms)) err = "cancelled"; }
   else if (op == "click") {
@@ -136,10 +136,10 @@ static void actRun(Json& j) {
   else if (op == "type") { if (g_focus.password()) err = "password"; else err = typeText(j["text"].str(), j["cps"].num(0)); }
   else if (op == "keys") err = pressKeys(j["combo"].str(), j["repeat"].i(1));
   else if (op == "hold") { Held h(j["combo"].str()); if (!h.ok) err = "unknown key: " + h.bad; else if (!waitOrCancel(std::min(30000.0, ms))) err = "cancelled"; }
-  else if (op == "launch") err = launchApp(j["app"].str());
-  else if (op == "open") err = openTarget(j["target"].str());
+  else if (op == "launch") { Follow f; f.before(); err = launchApp(j["app"].str()); if (err.empty()) f.after(); }
+  else if (op == "files") { Follow f; f.before(); err = searchFiles(j["text"].str()); if (err.empty()) f.after(); }
+  else if (op == "open") { Follow f; f.before(); err = openTarget(j["target"].str()); if (err.empty()) f.after(); }
   else if (op == "win") { HWND h = j.has("hwnd") ? (HWND)(intptr_t)(long long)j["hwnd"].num() : frontWindow(); RECT wa{}; MONITORINFO mi; mi.cbSize = sizeof mi; if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY), &mi)) wa = mi.rcWork; err = h ? windowDo(h, j["what"].str(), wa) : "no window is open"; }
-  else if (op == "apps") { std::string a = "["; bool f = true; for (auto& p : listApps()) { if (!f) a += ','; f = false; a += W().k("n").v(p.name).k("a").v(p.id).done(); } w.k("apps").raw(a + "]"); }
   else if (op == "windows") { HWND fr = frontWindow(); std::string a = "["; bool f = true; for (auto& p : listWindows()) { if (!f) a += ','; f = false; W q; q.k("hwnd").v((long long)(intptr_t)p.h).k("title").v(p.title).k("exe").v(p.exe).k("min").v(p.min).k("max").v(p.max).k("front").v(p.h == fr).k("x").v(p.r.left).k("y").v(p.r.top).k("w").v(p.r.right - p.r.left).k("h").v(p.r.bottom - p.r.top); a += q.done(); } w.k("wins").raw(a + "]"); }
   else if (op == "volume") { double s = j["to"].num(-1), now = 0; bool m = j["mute"].yes(), mt = false; if (j.has("by")) { volume(nullptr, nullptr, now, mt); s = now + j["by"].num(); } if (!volume(j.has("to") || j.has("by") ? &s : nullptr, j.has("mute") ? &m : nullptr, now, mt)) err = "no sound device"; else w.k("now").v(now).k("muted").v(mt); }
   else if (op == "clip") { if (OpenClipboard(nullptr)) { EmptyClipboard(); std::wstring t = u16(j["text"].str()); HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (t.size() + 1) * 2); if (g) { memcpy(GlobalLock(g), t.c_str(), (t.size() + 1) * 2); GlobalUnlock(g); if (!SetClipboardData(CF_UNICODETEXT, g)) GlobalFree(g); } CloseClipboard(); } else err = "the clipboard is busy"; }
@@ -151,6 +151,9 @@ static void actRun(Json& j) {
   else err = "unknown action: " + op;
   if (!err.empty()) return fail(id, err); w.k("ms").v(nowMs() - t0); reply(id, w);
 }
+
+// Reading the installed apps takes a while on a slow PC, so it has a thread of its own and nothing waits for it.
+static void appsRun(int id) { std::thread([id] { CoInitializeEx(nullptr, COINIT_MULTITHREADED); std::string a = "["; bool f = true; for (auto& p : listApps()) { if (!f) a += ','; f = false; a += W().k("n").v(p.name).k("a").v(p.id).done(); } W w; w.k("ok").v(true).k("apps").raw(a + "]"); reply(id, w); CoUninitialize(); }).detach(); }
 
 static bool readAll(void* p, DWORD n) { HANDLE h = GetStdHandle(STD_INPUT_HANDLE); DWORD off = 0; while (off < n) { DWORD r = 0; if (!ReadFile(h, (char*)p + off, n - off, &r, nullptr) || !r) return false; off += r; } return true; }
 
@@ -165,6 +168,7 @@ int main() {
     else if (op == "busy") { bool on = j["on"].yes(); if (on) { g_cancel = false; } g_agentBusy = on; W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "arm") { g_confirmArmed = j["on"].yes(); W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "ping") { W w; w.k("ok").v(true).k("t").v(nowMs()).k("user").v(nowMs() - g_lastUser); reply(id, w); }
+    else if (op == "apps") appsRun(id);
     else if (op == "quit") break;
     else if (op == "shot" || op == "reflex" || op == "watch" || op == "settle" || op == "screen" || op == "color" || op == "peek") g_eye.push(std::move(j));
     else if (op == "ui" || op == "where" || op == "selection") g_ui.push(std::move(j));

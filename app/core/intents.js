@@ -1,7 +1,7 @@
 // The instant layer: turns what is being said into actions with no AI call, often before the sentence is over.
 // parse(text, ctx) -> { steps, rest, done }. `steps` are in order; `rest` is whatever this layer does not understand (it goes to the AI).
 // Every step has a `pace`: "eager" may fire while the person is still talking, "normal" waits for a short breath, "breath" for a slightly longer one, "careful" for a clear pause.
-const { norm, strip, tight, squash, sim, number, dist } = require('./words'); const { SITES, APPS } = require('./places');
+const { norm, strip, tight, squash, sim, number, dist } = require('./words'); const { scoreName, resolvePlace, named, NOLOOK } = require('./where'); const { look, place: placeOf, app: appFor, go } = require('./look');
 
 const K = (combo, label, pace = 'eager', extra = {}) => ({ op: 'keys', combo, label, pace, ...extra });
 const W = (what, label, pace) => ({ op: 'win', what, label, pace });
@@ -34,23 +34,6 @@ function combo(s) {
   let t = ' ' + norm(s).replace(/\+/g, ' ') + ' '; t = t.replace(/ page (up|down) /g, ' page$1 ').replace(/ space bar /g, ' space ').replace(/ double you /g, ' w ').replace(/ (?:the|key|button|and|arrow) /g, ' ').replace(/ (?:the|key|button|and|arrow) /g, ' '); const out = []; const w = t.trim().split(' ').filter(Boolean); if (!w.length || w.length > 4) return null;
   for (let i = 0; i < w.length; i++) { const x = w[i]; if (x === 'pageup' || x === 'pagedown') out.push(x); else if (KEYNAMES[x]) out.push(KEYNAMES[x]); else if (/^f([1-9]|1[0-2])$/.test(x)) out.push(x); else if (x === 'f' && number(w[i + 1]) >= 1 && number(w[i + 1]) <= 12) { out.push('f' + number(w[++i])); } else if (/^[a-z0-9]$/.test(x)) out.push(x); else if (out.length && LETTER[x]) out.push(LETTER[x]); else return null; }
   const mods = new Set(['ctrl', 'shift', 'alt', 'win']); if (out.filter((k) => !mods.has(k)).length > 1) return null; if (out.length > 1 && mods.has(out[out.length - 1])) return null; return out.join('+');
-}
-
-// --- apps, sites, open windows
-const plain = (s) => norm(s).replace(/\+/g, ' plus').replace(/\s+/g, ' ').trim();  // "Notepad++" is said "notepad plus plus"
-function scoreName(said, name) {
-  const s = plain(said), n = plain(name); if (!s || !n) return 0; if (s === n || tight(s) === tight(n)) return 1; const nw = n.split(' '), sw = s.split(' ');
-  if (sw.every((w) => nw.includes(w))) return 0.96 - 0.03 * (nw.length - sw.length); const q = sim(s, n); const part = nw.length > 1 ? Math.max(...nw.map((w) => (w.length > 3 ? sim(s, w) : 0))) * 0.93 : 0; return Math.max(q, part);
-}
-function resolvePlace(said, ctx, prefer) {
-  const s = norm(said).replace(/^(?:the|my|a|an|up) /, '').replace(/ (?:app|application|program|website|site|page|dot com)$/, (m) => (m === ' dot com' ? m : '')); if (!s) return null; const c = [];
-  const alias = APPS[s] || APPS[norm(said)]; const apps = ctx.apps || [];
-  for (const a of apps) { let q = scoreName(s, a.n); if (alias) { const i = alias.indexOf(norm(a.n)); if (i >= 0) q = Math.max(q, 0.995 - i * 0.004); } if (q >= 0.66) c.push({ kind: 'app', q, name: a.n, id: a.a }); }
-  for (const [n, url] of Object.entries(SITES)) { const q = s === n || tight(s) === tight(n) ? 1 : s.length > 3 && n.length > 3 ? sim(s, n) : 0; if (q >= 0.74) c.push({ kind: 'site', q: q - (prefer === 'site' ? 0 : 0.008), name: n, url }); }
-  const dom = s.replace(/ dot /g, '.').replace(/ /g, ''); if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|io|co|ai|ae|app|dev|edu|gov|uk|in|me|tv|gg|site|store|info|xyz)(\/.*)?$/.test(dom)) c.push({ kind: 'site', q: 1, name: dom, url: 'https://' + dom });
-  c.sort((x, y) => y.q - x.q || (x.name.length - y.name.length)); if (!c.length) return null; const best = c[0];
-  // Could the person still be on the way to a longer name? ("notepad" ... "plus plus", "google" ... "docs")
-  const longer = [...apps.map((a) => a.n), ...Object.keys(SITES)].some((n) => { const x = plain(n); return x !== plain(best.name) && x.startsWith(plain(s) + ' '); }); return { ...best, longer };
 }
 
 // --- things on screen, by name
@@ -86,11 +69,11 @@ function clause(raw, ctx) {
   if (/^(?:type|type in|dictate)$/.test(t)) return { op: 'type', text: '', label: 'Typing', pace: 'dictate', partial: true };
   if ((m = t.match(/^(?:press|hit|push) (?:the )?(.+)$/))) { const c = combo(m[1]); if (c) return K(c, `Press ${c.split('+').map(cap).join('+')}`, 'normal'); }
   if ((m = t.match(/^((?:control|ctrl|alt|shift|windows|command) .+)$/))) { const c = combo(m[1]); if (c) return K(c, `Press ${c.split('+').map(cap).join('+')}`, 'normal'); }
-  if ((m = t.match(/^(?:search|google|look up|search up|search for|look for|search google for|search the web for|search online for)(?: for)? (.+?)(?: on (?:google|the web|the internet|chrome))?$/)) && !/^(?:it|that|this|for|up)$/.test(m[1])) {
-    let q = m[1], y; if ((y = q.match(/^(?:youtube for )?(.+?) on youtube$/)) || (y = q.match(/^youtube for (.+)$/))) return { op: 'open', url: 'https://www.youtube.com/results?search_query=' + encodeURIComponent(y[1]), label: `Search YouTube for ${y[1]}`, pace: 'careful', open: true }; if (!/ (?:in|on) (?:this|my|the|here)\b/.test(q)) return { op: 'open', url: 'https://www.google.com/search?q=' + encodeURIComponent(q), label: `Search for ${q}`, pace: 'careful', open: true };
-  }
+  if ((m = look(said, ctx))) return m;
+  if ((m = t.match(/^(check|read|look at|go through|view|see|open|open up|show me|show|go to|take me to|pull up|bring up|let me see|get) (?:me )?(.+)$/))) { const p = placeOf(m[2], ctx), s = p && go(p, /^(?:check|read|look|go through)/.test(m[1]) && ctx.ai ? { more: true } : {}); if (s) return s; }  /* "my WhatsApp messages" */
+  if ((m = t.match(/^(?:go (?:on|onto|on to|in|into)|hop on(?:to)?|jump on(?:to)?|get on(?:to)?|use|look at|check(?: out| on)?|log ?in ?to) (.+)$/))) { const p = named(m[1], ctx), s = p && /^(?:app|site|browser)$/.test(p.kind) && go(p); if (s) return s; }
   if ((m = t.match(/^(open|open up|launch|start|run|pull up|bring up|load|load up|go to|goto|take me to|navigate to|visit|show me|show|switch to|go back to|let me see)(?: the| my| up)? (.+)$/))) {
-    const web = /^(?:go to|goto|take me|navigate|visit|load)/.test(m[1]), sw = /^(?:switch|go back)/.test(m[1]); let place = m[2]; let inside = false; const w = place.match(/^(.+?) (?:in|on|with) (?:google )?(?:chrome|edge|firefox|the browser|my browser|a new tab)$/); if (w) { place = w[1]; inside = true; }
+    const web = /^(?:navigate|visit|load)/.test(m[1]) || /\b(?:website|site|web page|webpage|dot com|\.com)$/.test(m[2]), sw = /^(?:switch|go back)/.test(m[1]); let place = m[2]; let inside = false; const w = place.match(/^(.+?) (?:in|on|with) (?:google )?(?:chrome|edge|firefox|the browser|my browser|a new tab)$/); if (w) { place = w[1]; inside = true; }
     if (sw || !web) { const win = (ctx.windows || []).map((x) => ({ x, q: Math.max(scoreName(place, x.title.split(/ [-–—|] /).pop() || ''), scoreName(place, x.exe.replace(/\.exe$/i, '')), scoreName(place, x.title) * 0.97) })).sort((a, b) => b.q - a.q)[0]; if (win && win.q >= (sw ? 0.7 : 0.97) && sw) return { op: 'win', what: 'focus', hwnd: win.x.hwnd, label: `Switch to ${cap(place)}`, pace: 'normal' }; }
     const r = resolvePlace(place, ctx, web ? 'site' : 'app'); const loose = /^(?:show|show me|let me see|start|run)$/.test(m[1]);
     if (r && r.q >= (loose ? 0.93 : place.length <= 4 ? 0.9 : 0.68)) { const exact = r.q >= 0.93; if (r.kind === 'app' && !inside) return { op: 'launch', app: r.id, name: r.name, label: `Open ${r.name}`, pace: exact && !r.longer ? 'eager' : exact ? 'normal' : 'careful', open: r.longer, q: r.q }; if (r.kind === 'site' || inside) { if (r.kind === 'site') return { op: 'open', url: r.url, name: r.name, label: `Open ${cap(r.name)}`, pace: exact && !r.longer ? 'eager' : exact ? 'normal' : 'careful', open: r.longer, q: r.q }; } }
@@ -101,20 +84,34 @@ function clause(raw, ctx) {
   return null;
 }
 
+// "search for how to copy and paste": the verbs belong to the question.
+const ASKING = /^(?:\W*(?:and|then|please|can you|could you)\W+)*(?:search|google|look up|look for)\b.*\b(?:how|what|why|when|where|who|which|ways?|tips)\b/i;
+// They went on after a search that has just been carried out ("... in WhatsApp"), or answer what was asked: both belong to the same sentence.
+const ON = /^(?:(?:no|nope|sorry|wait|i mean|i meant|i said|not (?:on |in )?\w+|actually|but)[\s,.]+)*(?=(?:in|on|inside|using|from|about|for|called|that says?|saying|mentioning)\b)/i;
+function more(text, ctx) {
+  const b = ctx.before; if (!b) return null; const t = strip(text).replace(/[.!?]+$/, '');
+  if (ON.test(t)) { const s = look(b.text.replace(/[\s.,!?]+$/, '') + ' ' + t.replace(ON, ''), { ...ctx, before: null, in: b.place || null }); if (s && s.op !== 'tell' && !s.more) return { ...s, joined: true, pace: 'careful', said: b.text.replace(/[\s.,!?]+$/, '') + ' ' + t.replace(ON, '') }; }
+  if (b.asked === 'where') { const p = named(t, ctx) ; if (p && p.kind !== 'web') { const s = look(`${b.text.replace(/[\s.,!?]+$/, '')} in ${t}`, { ...ctx, before: null }); if (s && s.op !== 'tell') return { ...s, joined: true, pace: 'careful' }; } }
+  if (b.asked === 'what' && b.place && t.split(' ').length <= 6 && !new RegExp(`^${VERB}\\b`, 'i').test(norm(t)) && !/^(?:what|why|how|who|where|when|which|is|are|do|does|can|could|will|would|should|the first|the last|the second|this|that|it|yes|no)\b/i.test(t)) { const c = norm(t); if (PH[c] || CONTROL[c] || YES.has(c) || NO.has(c) || best(c)) return null; const s = look(`search for ${t}`, { ...ctx, before: null, ai: false, in: b.place }); return s && { ...s, joined: true, pace: 'careful' }; }
+  return null;
+}
+
 function parse(text, ctx = {}) {
   let rest = text.trim(); const steps = []; if (!rest) return { steps, rest: '', done: true };
   if (ctx.confirming) { const t = norm(strip(rest)) || norm(rest), r = norm(rest); if (NO.has(r) || NO.has(t)) return { steps: [{ op: 'answer', yes: false, pace: 'eager', label: 'No' }], rest: '', done: true }; if (YES.has(r) || YES.has(t)) return { steps: [{ op: 'answer', yes: true, pace: 'normal', label: 'Yes' }], rest: '', done: true }; }
+  const late = more(rest, ctx); if (late) return { steps: [late], rest: '', done: true };
   // "left, left, down": quick runs of one-word commands without a breath in between
   const run = norm(rest).split(' '); if (run.length > 1 && run.length <= 12 && run.every((w) => PH[w] && PH[w].again)) return { steps: run.map((w) => ({ ...PH[w], pace: 'eager', words: 1 })), rest: '', done: true };
+  if (ctx.last && !ctx.in && !NOLOOK.test(ctx.last.key) && ctx.last.age < (/^(?:and|then|and then|also)\b/i.test(rest) ? 9000 : 5000)) ctx = { ...ctx, in: ctx.last };  /* "open Spotify" ... "and search for lofi" */
   while (rest) {
     // "type ..." swallows everything after it: what follows is text, not commands. "and press enter" at the very end is the exception.
     const dict = strip(rest).match(/^(?:type|type in|type out|dictate|tight|tipe)\b[\s:,]+(.+)$/is);
     if (dict) { const e = dict[1].match(/^(.*?)[\s,.]*\b(?:and |then |and then )(?:press|hit) (?:enter|return)[.!]?$/is); const s = clause('type ' + (e ? e[1] : dict[1]), ctx); steps.push(s); if (e) steps.push({ ...PH['press enter'] }); return { steps, rest: '', done: true }; }
-    const cut = rest.search(SPLIT); const mm = cut >= 0 ? rest.slice(cut).match(SPLIT) : null; const head = cut > 0 ? rest.slice(0, cut) : rest; const s = clause(head, ctx); if (!s) return { steps, rest, done: false };
+    const cut = ASKING.test(rest) || /^(?:in|on|inside|using|with) [^,]{1,30}[, ]+(?:please |can you |you )?(?:search|look|find)\b/i.test(strip(rest)) ? -1 : rest.search(SPLIT); const mm = cut >= 0 ? rest.slice(cut).match(SPLIT) : null; const head = cut > 0 ? rest.slice(0, cut) : rest; let s = clause(head, ctx); if (!s && ctx.ai) s = appFor(rest, ctx); if (!s) return { steps, rest, done: false }; if (s.more) { const { more: _, ...first } = s; return { steps: [...steps, first], rest, done: false }; } if (/^(?:launch|open)$/.test(s.op) && (s.name || s.where)) { const p = s.where || named(s.name, ctx); ctx = { ...ctx, in: p && !NOLOOK.test(p.key) ? p : null, last: null }; }
     const closed = cut > 0; steps.push(closed ? { ...s, pace: s.pace === 'careful' && /^(?:keys|win)$/.test(s.op) ? 'careful' : 'eager', open: false } : s); rest = closed ? rest.slice(cut + mm[0].length).trim() : '';
     const dangling = !closed && /\b(?:and|then|and then)[\s,.]*$/i.test(head); if (dangling) { const again = clause(head.replace(/[\s,]*\b(?:and then|and|then)[\s,.]*$/i, ''), ctx); if (again) steps[steps.length - 1] = { ...again, pace: 'eager', open: false }; }
   }
   return { steps, rest: '', done: true };
 }
 
-module.exports = { parse, clause, combo, resolvePlace, findOnScreen, scoreName };
+module.exports = { parse, clause, combo, findOnScreen };

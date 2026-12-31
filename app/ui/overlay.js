@@ -5,8 +5,8 @@ const geo = { ox: 0, oy: 0, k: 1 }; const X = (x) => (x - geo.ox) / geo.k, Y = (
 const hud = $('#hud'), bar = $('#bar'), pill = $('#pill'), label = $('#label'), say = $('#say'), stopB = $('#stop'), agent = $('#agent'), arrow = $('#arrowsvg'), tail = $('#tail'), confirmEl = $('#confirm'), layer = $('#layer'), ink = $('#ink'), root = document.documentElement.style;
 let mode = null, working = false, task = 0, wordsT = 0; const opt = { words: false }, words = $('#words');
 
-// --- the orb
-const orb = new Orb($('#orb'), 96); const drawOrb = (t, dt) => orb.draw(t, dt, working);
+// --- the logo at the top
+const orb = new Orb($('#orb'), 96, 27.5); const drawOrb = (t, dt) => orb.draw(t, dt, working);
 
 // --- glass: tinted by whatever is behind it
 function tint(which, rgb, nx, ny) {
@@ -15,7 +15,7 @@ function tint(which, rgb, nx, ny) {
   r /= n; gg /= n; b /= n; const s = box.style, k = (t, to) => `rgb(${[r, gg, b].map((v) => Math.round(mix(v, to, t))).join(' ')})`; const lum = (r * 0.3 + gg * 0.59 + b * 0.11) / 255; if (glass) { const bl = clamp((b - r) / 160, 0, 1), c3 = (a, q, w) => `rgb(${Math.round(clamp(a, 0, 255))} ${Math.round(clamp(q, 0, 255))} ${Math.round(clamp(w, 0, 255))})`; s.setProperty('--ring', c3(r * mix(0.84, 0.52, bl), gg * mix(0.84, 0.81, bl), b * mix(0.86, 0.95, bl))); s.setProperty('--edge', c3(mix(r, 255, 0.52), mix(gg, 255, 0.55 + 0.35 * bl), mix(b, 255, 0.7))); const dark = lum < 0.42; s.setProperty('--hint', c3(r * mix(dark ? 0.55 : 0.42, 0.12, bl), gg * mix(dark ? 0.55 : 0.42, 0.62, bl), b * mix(dark ? 0.58 : 0.44, 0.58, bl))); s.setProperty('--ink', c3(r * 0.08, gg * 0.13, b * 0.16)); } else { s.setProperty('--ink', k(0.88, 0)); s.setProperty('--dim', k(0.42, 0)); }
 }
 
-// --- the label under the orb
+// --- the label under it
 let labelT = '';
 function setLabel(t) { if (!t || t === labelT) return; labelT = t; const b = $('b', label); b.textContent = t; label.style.width = b.offsetWidth + 1 + 'px'; report(); }
 let repT = 0; function report() { clearTimeout(repT); repT = setTimeout(() => { const f = (e) => { if (e.hidden) return null; const p = e.offsetParent || document.body, x = e === pill ? hud.offsetLeft - hud.offsetWidth / 2 + pill.offsetLeft : e.offsetLeft - e.offsetWidth / 2, y = e === pill ? hud.offsetTop + pill.offsetTop : e.offsetTop; void p; return [Math.max(0, x), Math.max(0, y), e.offsetWidth, e.offsetHeight]; }; bridge.send('boxes', { pill: f(pill), bar: f(bar) }); }, 280); }
