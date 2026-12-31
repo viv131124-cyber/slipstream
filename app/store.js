@@ -1,6 +1,6 @@
 // Settings, the Claude key (encrypted by the system for this user only), spending and history. All of it stays on this computer.
 const fs = require('fs'), path = require('path');
-const DEF = { consent: 0, model: 'quick', speed: 'fast', wait: 'normal', custom: '', mic: '', shortcut: 'Control+Shift+Space', start: 'voice', keepFocus: true, showWords: false, login: false, history: true, pos: null };
+const DEF = { consent: 0, model: 'quick', speed: 'fast', wait: 'normal', custom: '', mic: '', shortcut: 'Control+Shift+Space', start: 'voice', keepFocus: true, showWords: false, login: false, history: true, pos: null, looked: false };
 const PRICE = { 'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-6': [2, 10], 'claude-opus-5-6': [4, 20] };  // dollars per million tokens
 class Store {
   constructor(dir, safe) { this.dir = dir; this.safe = safe; this.n = 0; fs.mkdirSync(dir, { recursive: true }); this.s = { ...DEF, ...this.read('settings.json', {}) }; this.h = this.read('history.json', []); this.m = this.read('spend.json', {}); }
@@ -10,9 +10,11 @@ class Store {
   key() { return this.k || process.env.SLIP_KEY || ''; }
   async load() { const n = this.n;  /* a key typed in while macOS still asks about the old one counts */ let b; try { b = fs.readFileSync(path.join(this.dir, 'key.bin')); } catch { return; } try { const r = await this.safe.decryptStringAsync(b); if (n !== this.n) return; this.k = r.result; if (r.shouldReEncrypt) await this.setKey(this.k); } catch { if (n === this.n) this.k = ''; } }
   async setKey(k) { this.n++; this.k = ''; const p = path.join(this.dir, 'key.bin'); if (!k) { try { fs.unlinkSync(p); } catch {} return true; } try { if (!(await this.safe.isAsyncEncryptionAvailable())) return false; fs.writeFileSync(p, await this.safe.encryptStringAsync(k)); } catch { return false; } this.k = k; return true; }
-  spent(r) { const p = PRICE[r.model]; if (!p) return; const d = new Date(), m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; const c = ((r.in || 0) * p[0] + (r.wrote || 0) * p[0] * 1.25 + (r.cached || 0) * p[0] * 0.1 + (r.out || 0) * p[1]) / 1e6; this.m[m] = (this.m[m] || 0) + c; clearTimeout(this.mt); this.mt = setTimeout(() => this.write('spend.json', this.m), 1500); }
+  spent(r) { const p = PRICE[r.model]; if (!p) return; const d = new Date(), m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; const c = ((r.in || 0) * p[0] + (r.wrote || 0) * p[0] * 1.25 + (r.cached || 0) * p[0] * 0.1 + (r.out || 0) * p[1]) / 1e6; this.m[m] = (this.m[m] || 0) + c; clearTimeout(this.mt); this.mt = setTimeout(() => this.flush(), 1500); }
   month() { const d = new Date(); return this.m[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`] || 0; }
-  log(e) { if (!this.s.history) return; this.h.unshift({ t: Date.now(), ...e }); this.h.length = Math.min(this.h.length, 200); clearTimeout(this.ht); this.ht = setTimeout(() => this.write('history.json', this.h), 800); }
+  log(e) { if (!this.s.history) return; this.h.unshift({ t: Date.now(), ...e }); this.h.length = Math.min(this.h.length, 200); clearTimeout(this.ht); this.ht = setTimeout(() => this.flush(), 800); }
+  // Writes down what is still waiting to be written, also when the app is about to close.
+  flush() { if (this.mt) { clearTimeout(this.mt); this.mt = null; this.write('spend.json', this.m); } if (this.ht) { clearTimeout(this.ht); this.ht = null; this.write('history.json', this.h); } }
   forget() { this.h = []; this.write('history.json', []); }
 }
 const CONSENT = 2;  // the version of the notice "Before you start": raised when more is sent than before

@@ -61,7 +61,7 @@ class Engine extends EventEmitter {
   typing(text) { clearTimeout(this.typeT); const t = text.trim(); this.typingNow = !!t; if (t) this.pause(); else this.resume(); if (this.cand && norm(this.cand.text) !== norm(t)) this.drop(); if (t.length < 8) return; this.typeT = setTimeout(() => { const p = parse(t, this.ctx()); if (p.rest) this.think(t, { hold: true }); }, 260); }
   async submit(text) {
     clearTimeout(this.typeT); this.typingNow = false; const t = text.trim(), n = this.sent = (this.sent || 0) + 1; if (!t) return this.resume(); let p = parse(t, this.ctx());
-    if (p.rest && POINT.test(p.rest) && (this.hands.coming() || this.hands.stale())) { await this.hands.list().catch(() => {}); if (!this.on_ || n !== this.sent) return; p = parse(t, this.ctx()); }  /* "click Compose", typed before the list of what is on the screen has come: a moment of waiting is faster than asking the AI where it is */
+    if (p.rest ? POINT.test(p.rest) && (this.hands.coming() || this.hands.stale()) : this.hands.rolled && p.steps.some((s) => s.el)) { await this.hands.list().catch(() => {}); if (!this.on_ || n !== this.sent) return; p = parse(t, this.ctx()); }  /* "click Compose", typed before the list of what is on the screen has come: a moment of waiting is faster than asking the AI where it is */
     if (this.asking && p.steps[0] && p.steps[0].op === 'answer') return this.answer(p.steps[0].yes);
     for (const s of p.steps) { if (s.op === 'type') { this.quick(async () => { await this.hands.do({ op: 'type', text: s.text, unseen: s.unseen }); this.did.push('typed the text'); }); continue; } this.fire(s, { text: t }); } if (p.rest) { if (!(this.cand && norm(this.cand.text) === norm(t))) this.think(t); this.release(t); } else { this.drop(); this.resume(); } }
 

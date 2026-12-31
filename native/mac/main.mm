@@ -81,6 +81,7 @@ struct Eye {
     else if (op == "watch") { watch = j["on"].yes(); if (watch) { cap.start(); if (!busyNow) busyNow = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical reason:@"Slipstream is listening"]; } else if (busyNow) { [NSProcessInfo.processInfo endActivity:busyNow]; busyNow = nil; } W w; w.k("ok").v(true).k("on").v(cap.on).k("ms").v(cap.startMs); reply(id, w); }
     else if (op == "settle") { see(100); Sig base = sig; double acted = nowMs(); { std::lock_guard<std::mutex> l(g_sigM); if (g_beforeT && nowMs() - g_beforeT < 12000 && !g_sigBefore.v.empty()) { base = g_sigBefore; acted = g_beforeT; } } waits.push_back({id, nowMs(), j["quiet"].num(90), j["max"].num(3000), j["after"].num(250), false, std::max(1, j["cells"].i(2)), std::move(base), acted, lastCalm}); }
     else if (op == "screen") { mons = monitors(); int m = j["n"].i(0); if (m >= 0 && m < (int)mons.size()) { mon = m; cap.close(); cap.cur = Img(); sig = Sig(); cap.mon = mons[m]; if (watch) cap.start(); W w; w.k("ok").v(true); reply(id, w); } else fail(id, "no such screen"); }
+    else if (op == "first") { cap.first(); W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "color") { see(200); int x = j["x"].i(), y = j["y"].i(); if (x < 0 || y < 0 || x >= cap.cur.w || y >= cap.cur.h) return fail(id, "outside the screen"); const uint8_t* p = &cap.cur.px[(size_t)y * cap.cur.stride + x * 4]; W w; w.k("ok").v(true).k("r").v((int)p[2]).k("g").v((int)p[1]).k("b").v((int)p[0]); reply(id, w); }
     checkWaits(); pace();
   }
@@ -157,7 +158,7 @@ static void readApp() {
     else if (op == "trust") { if (j.has("ask")) ask(j["ask"].str()); W w; w.k("ok").v(true); trust(w); reply(id, w); }
     else if (op == "apps") appsRun(id);
     else if (op == "quit") break;
-    else if (op == "shot" || op == "reflex" || op == "watch" || op == "settle" || op == "screen" || op == "color" || op == "peek") g_eye.push(std::move(j));
+    else if (op == "shot" || op == "reflex" || op == "watch" || op == "settle" || op == "screen" || op == "color" || op == "peek" || op == "first") g_eye.push(std::move(j));
     else if (op == "ui" || op == "where" || op == "selection") g_ui.push(std::move(j));
     else g_act.push(std::move(j));
   }

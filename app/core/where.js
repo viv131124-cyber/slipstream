@@ -8,6 +8,15 @@ const HEARD = [[/\b(?:what'?s|watts|wat'?s|whatz|what|was) ?(?:app|ap|up|upp|sap
 const heard = (s) => HEARD.reduce((t, [a, b]) => t.replace(a, b), s);
 // The names of the apps, prepared once: they are compared with every reading of every word.
 let list = [], listOf = null, listN = -1; const known = (apps = []) => { if (listOf !== apps || listN !== apps.length) { list = apps.map((a) => { const n = plain(a.n), b = base(a.n); return { a, n, raw: norm(a.n), b, t: tight(n), p: phon(b) }; }); listOf = apps; listN = apps.length; } return list; };
+// Everything something can be called, to see whether a name could still go on. `of` is what it opens.
+const MAKER = /^(?:adobe|microsoft|google|apple|mozilla|autodesk) /; let ways = [], waysOf = null, waysN = -1;
+const names = (apps) => { if (waysOf !== apps || waysN !== apps.length) { const l = [], add = (n, of) => { const p = plain(n), s = p.replace(MAKER, ''); for (const x of new Set([p, s])) l.push({ p: x, t: tight(x), of }); }; for (const x of known(apps)) add(x.a.n, x.n); for (const n of Object.keys(SITES)) add(n, n); for (const [n, to] of Object.entries(APPS)) { const x = to.map((r) => known(apps).find((k) => k.raw === r)).find(Boolean); if (x) add(n, x.n); } ways = l; waysOf = apps; waysN = apps.length; } return ways; };
+// Could the person still be on the way to a longer name? 'word': another word may follow after a breath ("notepad" ... "plus plus", "google" ... "docs").
+// 'inside': the word itself may go on. "Note" is heard as "Notes" before the "pad" comes, "photo" as "Photos" before the "shop", "word" before the "pad".
+function longer(said, best, apps) {
+  const t = tight(said), self = plain(best), like = (b) => { let i = 0; while (i < t.length && t[i] === b[i]) i++; return i; }; let way = null;
+  for (const x of names(apps)) { if (x.of === self || x.p === self || x.t.length <= t.length) continue; if (x.p.startsWith(said + ' ')) way = way || 'word'; else if (x.t.startsWith(t) || (t.length >= 4 && like(x.t) >= Math.max(4, t.length - 1))) return 'inside'; } return way;
+}
 function scoreName(said, name) { return score(plain(said), plain(name)); }
 function score(s, n, min = 0) {
   if (!s || !n) return 0; if (s === n || tight(s) === tight(n)) return 1; const nw = n.split(' '), sw = s.split(' ');
@@ -18,12 +27,11 @@ function resolvePlace(said, ctx, prefer) {
   let s = norm(said).replace(/^(?:the|my|a|an|up) /, '').replace(/ (?:app|application|program|website|site|page|dot com)$/, (m) => (m === ' dot com' ? m : '')); if (!s) return null; const h = heard(s); if (h === 'whatsapp') s = h; const c = [];
   const alias = APPS[s] || APPS[norm(said)]; const apps = ctx.apps || [];
   const ps = plain(s); for (const { a, n, raw } of known(apps)) { let q = score(ps, n, 0.6); if (alias) { const i = alias.indexOf(raw); if (i >= 0) q = Math.max(q, 0.995 - i * 0.004); } if (q >= 0.66) c.push({ kind: 'app', q, name: a.n, id: a.a }); }
-  if (!c.some((x) => x.q >= 0.9)) { const p = named(said, ctx); if (p && (p.id || p.url)) c.push({ kind: p.id ? 'app' : 'site', q: 0.93, name: p.name, id: p.id, url: p.url }); }  /* "open Vart's app" */
+  if (!c.some((x) => x.q >= 0.9)) { const p = named(said, ctx); if (p && (p.id || p.url) && !(p.guess && c.some((x) => x.q >= 0.8))) c.push({ kind: p.id ? 'app' : 'site', q: p.guess ? 0.9 : 0.93, name: p.name, id: p.id, url: p.url }); }  /* "open Vart's app". What only sounds alike comes after what is spelled alike: "message" is Messages, not Music */
   for (const [n, url] of Object.entries(SITES)) { const q = s === n || tight(s) === tight(n) ? 1 : s.length > 3 && n.length > 3 ? sim(s, n, 0.7) : 0; if (q >= 0.74) c.push({ kind: 'site', q: q + (prefer === 'site' ? 0.02 : -0.008), name: n, url: local(url, ctx.country) }); }
   const dom = s.replace(/ dot /g, '.').replace(/ /g, ''); if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|io|co|ai|ae|app|dev|edu|gov|uk|in|me|tv|gg|site|store|info|xyz)(\/.*)?$/.test(dom)) c.push({ kind: 'site', q: 1, name: dom, url: 'https://' + dom });
   c.sort((x, y) => y.q - x.q || (x.name.length - y.name.length)); if (!c.length) return null; const best = c[0];
-  // Could the person still be on the way to a longer name? ("notepad" ... "plus plus", "google" ... "docs")
-  const longer = [...apps.map((a) => a.n), ...Object.keys(SITES)].some((n) => { const x = plain(n); return x !== plain(best.name) && x.startsWith(plain(s) + ' '); }); return { ...best, longer };
+  return { ...best, longer: /^(?:note?|nod)$/.test(ps) ? 'inside' : longer(ps, best.name, apps) };
 }
 
 // --- the place in "look for X in Y". Strict: in "flights to London in May", May is not an app.

@@ -19,6 +19,16 @@
 @end
 
 static void send(CGEventRef e) { CGEventPost(kCGHIDEventTap, e); CFRelease(e); }
+// The questions of macOS: "UserNotificationCenter", "Allow". Without a button: what is written in its windows.
+static NSString* text(AXUIElementRef e, CFStringRef k) { CFTypeRef v = nullptr; NSString* s = nil; if (AXUIElementCopyAttributeValue(e, k, &v) == kAXErrorSuccess && v) { if (CFGetTypeID(v) == CFStringGetTypeID()) s = [(__bridge NSString*)v copy]; CFRelease(v); } return s; }
+static bool walk(AXUIElementRef e, NSString* want, NSMutableArray* said, int deep) {
+  NSString *role = text(e, kAXRoleAttribute), *t = text(e, kAXTitleAttribute), *v = text(e, kAXValueAttribute); if (t.length) [said addObject:t]; if (v.length && ![v isEqual:t]) [said addObject:v]; if (want && [role isEqual:@"AXButton"] && [t isEqual:want]) return AXUIElementPerformAction(e, kAXPressAction) == kAXErrorSuccess;
+  CFTypeRef c = nullptr; bool hit = false; if (deep < 12 && AXUIElementCopyAttributeValue(e, kAXChildrenAttribute, &c) == kAXErrorSuccess && c) { for (id x in (__bridge NSArray*)c) if (walk((__bridge AXUIElementRef)x, want, said, deep + 1)) { hit = true; break; } CFRelease(c); } return hit;
+}
+static std::string question(const std::string& who, const std::string& button) {
+  NSMutableArray* said = [NSMutableArray array]; bool hit = false; for (NSRunningApplication* a in NSWorkspace.sharedWorkspace.runningApplications) if ([a.executableURL.lastPathComponent isEqual:@(who.c_str())]) { AXUIElementRef e = AXUIElementCreateApplication(a.processIdentifier); CFTypeRef w = nullptr; if (AXUIElementCopyAttributeValue(e, kAXWindowsAttribute, &w) == kAXErrorSuccess && w) { for (id x in (__bridge NSArray*)w) if (!hit) hit = walk((__bridge AXUIElementRef)x, button.empty() ? nil : @(button.c_str()), said, 0); CFRelease(w); } CFRelease(e); }
+  std::string s = [[said componentsJoinedByString:@" | "] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String; return button.empty() ? s : hit ? "pressed" : "no such button: " + s;
+}
 int main(int argc, char** argv) {
   @autoreleasepool {
     if (argc > 1 && std::string(argv[1]) == "stray") {
@@ -40,6 +50,7 @@ int main(int argc, char** argv) {
         typedef OSStatus (*K)(ProcessSerialNumber*, Boolean*); typedef OSStatus (*G)(ProcessSerialNumber*); typedef OSStatus (*P)(const ProcessSerialNumber*, pid_t*); void* h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY); if (auto c = h ? (int (*)())dlsym(h, "SLSMainConnectionID") : nullptr) c(); K k = h ? (K)dlsym(h, "SLPSGetKeyFocusProcess") : nullptr; G g = (G)dlsym(RTLD_DEFAULT, "GetFrontProcess"); P p = (P)dlsym(RTLD_DEFAULT, "GetProcessPID"); ProcessSerialNumber a{0, 0}, b{0, 0}; Boolean o = 0; pid_t ka = 0, fb = 0, ax = 0; const int r = k ? k(&a, &o) : -1; if (p && !r) p(&a, &ka); if (g && p && g(&b) == noErr) p(&b, &fb);
         static AXUIElementRef all = AXUIElementCreateSystemWide(); CFTypeRef f = nullptr, role = nullptr; if (AXUIElementCopyAttributeValue(all, kAXFocusedUIElementAttribute, &f) == kAXErrorSuccess && f) { AXUIElementGetPid((AXUIElementRef)f, &ax); AXUIElementCopyAttributeValue((AXUIElementRef)f, kAXRoleAttribute, &role); } auto name = [](pid_t x) { NSString* n = [NSRunningApplication runningApplicationWithProcessIdentifier:x].localizedName; return std::string(n ? n.UTF8String : "-"); };
         std::cout << "key " << name(ka) << " (" << r << "," << (int)o << "), front " << name(fb) << ", ax " << name(ax) << " " << (role && CFGetTypeID(role) == CFStringGetTypeID() ? ((__bridge NSString*)role).UTF8String : "-") << std::endl; if (f) CFRelease(f); if (role) CFRelease(role); continue; }
+      else if (op == "question") { std::string who, b; in >> who; for (char& c : who) if (c == '_') c = ' '; std::getline(in, b); if (!b.empty()) b.erase(0, 1); [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]]; std::cout << question(who, b) << std::endl; continue; }
       else if (op == "wheel") send(CGEventCreateScrollWheelEvent(src, kCGScrollEventUnitPixel, 1, -40));
       std::cout << "ok" << std::endl;
     }
