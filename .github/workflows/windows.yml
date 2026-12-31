@@ -34,11 +34,16 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force setup | Out-Null
           $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          $asset = (Invoke-RestMethod -Headers $h "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" | ForEach-Object { $_ } | Where-Object name -eq 'Test build' | Select-Object -First 1).assets | Where-Object name -eq ('${{ matrix.what }}' -eq 'look' ? 'Slipstream-Look.exe' : 'Slipstream-Setup.exe')
-          if (-not $asset) { throw 'the installer is not there' }
-          curl.exe -sSL --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o setup/Slipstream-Setup.exe $asset.url
-          if ((Get-Item setup/Slipstream-Setup.exe).Length -ne $asset.size) { throw 'the download is not complete' }
-          "installer: $($asset.size) bytes, $($asset.digest)"
+          $there = (Invoke-RestMethod -Headers $h "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" | ForEach-Object { $_ } | Where-Object name -eq 'Test build' | Select-Object -First 1).assets
+          $what = '${{ matrix.what }}'; $get = [ordered]@{ 'Slipstream-Setup.exe' = ($what -eq 'look' ? 'Slipstream-Look.exe' : 'Slipstream-Setup.exe') }
+          if ($what.StartsWith('update')) { $get['older.exe'] = "Slipstream-Old-$($what.Split('-')[1]).exe" }  # only there while an update is being tested
+          foreach ($to in $get.Keys) {
+            $asset = $there | Where-Object name -eq $get[$to]
+            if (-not $asset) { throw "$($get[$to]) is not there" }
+            curl.exe -sSL --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o setup/$to $asset.url
+            if ((Get-Item setup/$to).Length -ne $asset.size) { throw 'the download is not complete' }
+            "$($asset.name): $($asset.size) bytes, $($asset.digest)"
+          }
       - name: The hands and eyes on their own
         if: matrix.what == 'helper'
         run: node test/win/helper.js
@@ -58,6 +63,11 @@ jobs:
       - name: Installed for everyone
         if: matrix.what == 'everyone'
         run: node test/win/everyone.js setup/Slipstream-Setup.exe
+      - name: Installed over an older version  # update-<First or Later>-<it was for: me or all>-<the new one is for: me, all or other>
+        if: startsWith(matrix.what, 'update')
+        shell: pwsh
+        run: |
+          $p = '${{ matrix.what }}'.Split('-'); node test/win/update.js setup/older.exe setup/Slipstream-Setup.exe $p[2] $p[3]
       - name: What the app itself needs
         if: startsWith(matrix.what, 'app') || matrix.what == 'ear'
         shell: pwsh

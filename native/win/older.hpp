@@ -1,0 +1,27 @@
+// An older Slipstream on this PC. The app asks this in a process of its own: who has our settings in use right now, and what has an earlier version left behind?
+#pragma once
+#include "common.hpp"
+#include <cstdio>
+
+inline std::wstring pathOf(DWORD pid) { std::wstring s; HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); if (p) { std::vector<wchar_t> b(4096); DWORD n = (DWORD)b.size(); if (QueryFullProcessImageNameW(p, 0, b.data(), &n)) s.assign(b.data(), n); CloseHandle(p); } return s; }
+inline std::wstring regText(HKEY root, const std::wstring& key, const std::wstring& name) { std::vector<wchar_t> b(4096); DWORD n = (DWORD)(b.size() * sizeof(wchar_t)); return RegGetValueW(root, key.c_str(), name.c_str(), RRF_RT_REG_SZ, nullptr, b.data(), &n) == ERROR_SUCCESS ? std::wstring(b.data()) : std::wstring(); }
+
+// Another Slipstream, from another folder, works with the settings in `data`: it ends, so that the one that has just been started (`app`) can go on. Nobody else is touched: the window it looks for belongs to whoever has exactly this folder in use.
+inline std::string takeOver(const std::wstring& data, DWORD app) {
+  const HWND h = FindWindowExW(HWND_MESSAGE, nullptr, L"Chrome_MessageWindow", data.c_str()); DWORD pid = 0; if (h) GetWindowThreadProcessId(h, &pid); const std::wstring exe = pid ? pathOf(pid) : L"", me = pathOf(app); bool took = false; auto name = [](const std::wstring& p) { const auto k = p.find_last_of(L'\\'); return p.substr(k == std::wstring::npos ? 0 : k + 1); };
+  if (!exe.empty() && !me.empty() && _wcsicmp(exe.c_str(), me.c_str()) && !_wcsicmp(name(exe).c_str(), name(me).c_str())) { HANDLE p = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid); if (p) { took = TerminateProcess(p, 0) && WaitForSingleObject(p, 4000) == WAIT_OBJECT_0; CloseHandle(p); } }
+  return W().k("found").v(h != nullptr).k("exe").v(u8(exe.c_str())).k("took").v(took).done();
+}
+// Every installed copy, for this person and for everyone, and what Windows starts at sign-in. The second name is that of the very first test version.
+inline std::string olderOnes() {
+  static const struct { const wchar_t *id, *guid; } all[] = {{L"io.github.viv131124-cyber.slipstream", L"9fb6fdc5-789f-5506-a1fd-9ce6de1b7dcb"}, {L"site.sideways.slipstream", L"ff2daffc-8161-5b49-bac2-56db67581078"}}; const std::wstring win = L"Software\\Microsoft\\Windows\\CurrentVersion\\"; std::string c = "[", s = "[";
+  for (auto& a : all) {
+    for (const bool everyone : {false, true}) { const HKEY root = everyone ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER; const std::wstring un = regText(root, win + L"Uninstall\\" + a.guid, L"UninstallString"); if (un.empty()) continue; if (c.size() > 1) c += ','; c += W().k("id").v(u8(a.id)).k("all").v(everyone).k("un").v(u8(un.c_str())).k("v").v(u8(regText(root, win + L"Uninstall\\" + a.guid, L"DisplayVersion").c_str())).k("dir").v(u8(regText(root, std::wstring(L"Software\\") + a.guid, L"InstallLocation").c_str())).done(); }
+    const std::wstring cmd = regText(HKEY_CURRENT_USER, win + L"Run", a.id); if (cmd.empty()) continue; BYTE b[64] = {0}; DWORD n = sizeof b; const bool off = RegGetValueW(HKEY_CURRENT_USER, (win + L"Explorer\\StartupApproved\\Run").c_str(), a.id, RRF_RT_REG_BINARY, nullptr, b, &n) == ERROR_SUCCESS && n && (b[0] & 1); if (s.size() > 1) s += ','; s += W().k("id").v(u8(a.id)).k("cmd").v(u8(cmd.c_str())).k("off").v(off).done();
+  }
+  return W().k("copies").raw(c + "]").k("starts").raw(s + "]").done();
+}
+// Answers one of these questions and is done. False: nothing of the kind was asked.
+inline bool olderAsked() {
+  int n = 0; LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n); if (!a) return false; std::string s; if (n > 3 && !wcscmp(a[1], L"--take")) s = takeOver(a[2], (DWORD)_wtoi(a[3])); else if (n > 1 && !wcscmp(a[1], L"--older")) s = olderOnes(); LocalFree(a); if (s.empty()) return false; fwrite(s.data(), 1, s.size(), stdout); fflush(stdout); return true;
+}

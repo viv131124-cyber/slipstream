@@ -275,6 +275,64 @@
   !macroend
 !endif
 
+; The very first test version (31 December 2026) had another name inside Windows. An older version is looked for by that name, so without this there would be two entries in the list of apps, or even two programs.
+; It goes away right before the new files are copied, like any other older version. The settings stay.
+!define SLIP_FIRST "ff2daffc-8161-5b49-bac2-56db67581078"
+!define SLIP_LISTED "Software\Microsoft\Windows\CurrentVersion\Uninstall\${SLIP_FIRST}"
+!ifndef BUILD_UNINSTALLER
+  !macro customInit
+    ; it was there for everyone: then that is what is chosen on the first page
+    ${ifNot} ${Silent}
+    ${andIf} $hasPerMachineInstallation == "0"
+    ${andIf} $hasPerUserInstallation == "0"
+      ReadRegStr $R7 HKLM "${SLIP_LISTED}" UninstallString
+      ${if} $R7 != ""
+        !insertmacro setInstallModePerAllUsers
+      ${endIf}
+    ${endIf}
+  !macroend
+  !macro slipFirst ROOT WHO
+    ReadRegStr $R1 ${ROOT} "${SLIP_LISTED}" UninstallString
+    ${if} $R1 != ""
+      !insertmacro GetInQuotes $R2 "$R1"
+      ${if} ${FileExists} "$R2"
+        Push $R2
+        Call GetFileParent
+        Pop $R3
+        !insertmacro copyFile "$R2" "$PLUGINSDIR\first-uninstaller.exe"
+        ${for} $R4 1 5
+          ClearErrors
+          ExecWait '"$PLUGINSDIR\first-uninstaller.exe" /S /KEEP_APP_DATA ${WHO} --updated _?=$R3' $R6
+          ${ifNot} ${Errors}
+          ${andIf} $R6 == 0
+            ${exitFor}
+          ${endIf}
+          Sleep 1000
+        ${next}
+      ${endIf}
+      ${ifNot} ${FileExists} "$R2"
+        DeleteRegKey ${ROOT} "${SLIP_LISTED}"
+        DeleteRegKey ${ROOT} "Software\${SLIP_FIRST}"
+      ${endIf}
+    ${endIf}
+    ClearErrors
+  !macroend
+  !macro customUnInstallCheck
+    ; the usual answer to an older version that could not be removed
+    ${if} ${Errors}
+      DetailPrint "The older version could not be removed."
+    ${elseIf} $R0 != 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"
+      SetErrorLevel 2
+      Quit
+    ${endIf}
+    !insertmacro slipFirst HKCU "/currentuser"
+    ${if} $installMode == "all"
+      !insertmacro slipFirst HKLM "/allusers"
+    ${endIf}
+  !macroend
+!endif
+
 ; Asked when Slipstream is uninstalled, never when it is only being updated. Silent uninstalls keep the data.
 ; Everyone keeps their own settings, also when the program is installed for the whole PC. $APPDATA then means the folder shared by all, so this looks in the person's own folder for a moment.
 !macro customUnInstall
