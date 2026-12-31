@@ -1,6 +1,6 @@
 // Carries out actions, and keeps an up-to-date view of the screen ready so that nobody has to wait for one.
-const { listThings } = require('./prompt'); const { findOnScreen } = require('./intents'); const { resolvePlace, isIn, plain, base, BROWSER } = require('./where'); const { seek } = require('./look'); const { norm, dist } = require('./words');
-const { CHAT } = require('./guard'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { listThings } = require('./prompt'); const { findOnScreen } = require('./intents'); const { resolvePlace, isIn, plain, base, BROWSER, FILER } = require('./where'); const { seek } = require('./look'); const { norm, dist } = require('./words');
+const { CHAT } = require('./guard'); const { MAC, key } = require('./os'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Which thing on the screen is the search box of this app? Not the address bar of a browser, not the box in which a message is written, and not the search of Windows on the taskbar.
 const LOOKING = /\b(?:search|find|look for|filter|what do you want to (?:play|listen))|suchen|recherche|buscar|cerca|zoeken|pesquisar|поиск|بحث|खोज|搜索|検索|검색/i, ADDRESS = /address|web ?address|\burl\b|location bar/i, WRITING = /message|compose|reply|comment|write|chat with/i;
@@ -14,7 +14,9 @@ function same(got, want) { const g = flat(got), w = flat(want); if (!w || g.incl
 const cut = (t) => { const s = String(t).replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 58) + '…' : s; };
 
 // Could this window be showing what a link leads to?
-const shows = (w, target = '') => (/^https?:/i.test(target) ? BROWSER.test(w.exe) : /^ms-settings:/i.test(target) ? /^(?:SystemSettings|ApplicationFrameHost)\.exe$/i.test(w.exe) : /^(?:[a-z]:[\\/]|%)/i.test(target) && /^explorer\.exe$/i.test(w.exe));
+const shows = (w, target = '') => (/^https?:/i.test(target) ? BROWSER.test(w.exe) : /^ms-settings:/i.test(target) ? /^(?:SystemSettings|ApplicationFrameHost)\.exe$/i.test(w.exe) : /^x-apple\.systempreferences:/i.test(target) ? /^System (?:Settings|Preferences)$/i.test(w.exe) : (MAC ? /^[~/]/ : /^(?:[a-z]:[\\/]|%)/i).test(target) && FILER.test(w.exe));
+// Programs that come back with what was written in them the last time.
+const KEEPS = MAC ? /textedit|\bnotes\b|stickies/i : /notepad/i;
 
 class Hands {
   constructor(link, { size = [1280, 800], onCursor = () => {}, log = () => {} } = {}) {
@@ -103,7 +105,7 @@ class Hands {
   // In a chat, Enter sends: a new line inside a message has to be Shift+Enter, and sending is a separate step that is checked.
   // A program that has just been opened may not take any text yet: `ready` waits for that. `unseen`: it was opened by the same request, so nobody has seen what is in it. Notepad brings back old notes, and new text gets a page of its own then.
   async write(text, cps, { unseen, ...how } = {}) {
-    const soon = !!this.openedT && performance.now() - this.openedT < 9000, v = (soon && this.windows.find((w) => w.front)) || this.view; let first = soon ? { ready: 1800, ...(unseen && this.launched && /notepad/i.test(this.launched.id) ? { fresh: true } : {}) } : {}; this.openedT = 0;
+    const soon = !!this.openedT && performance.now() - this.openedT < 9000, v = (soon && this.windows.find((w) => w.front)) || this.view; let first = soon ? { ready: 1800, ...(unseen && this.launched && KEEPS.test(this.launched.id) ? { fresh: true } : {}) } : {}; this.openedT = 0;
     const put = (t) => { const o = first; first = {}; return this.req({ op: 'type', text: t, cps, ...how, ...o }, 60000); }; if (!text.includes('\n') || !v || !CHAT.test((v.title || '') + ' ' + (v.exe || ''))) return put(text);
     let r = { ok: true }; const p = text.split('\n'); for (let i = 0; i < p.length; i++) { if (i) await this.req({ op: 'keys', combo: 'shift+enter', repeat: 1, ...(how.win ? { win: how.win } : {}) }); if (p[i]) r = await put(p[i]); } return r;
   }
@@ -113,7 +115,7 @@ class Hands {
     const wrong = (got) => Object.assign(new Error(`the text there should be "${cut(want)}", but it is "${cut(got)}"`), { known: true });
     const read = async () => { let got = null; for (let i = 0; i < 8; i++) { const x = await this.link.request({ op: 'typed', n: want.length + 4 }, 900).catch(() => null); if (!x || !x.ok || x.text === undefined) return true; got = x.text; if (same(got, want)) return true; await sleep(25); } return got || (whole ? '' : true); };  /* true: right, or it cannot be read */
     let got = await read(); if (got === true) return r; this.log('what was typed came out wrong: once more, slowly');
-    const win = r && r.win ? { win: r.win } : {}; if (whole) await this.req({ op: 'keys', combo: 'ctrl+a', repeat: 1, ...win }); else { let n = [...text].length; if (want !== text || [...got].length < n) throw wrong(got); for (; n > 0; n -= 100) await this.req({ op: 'keys', combo: 'backspace', repeat: Math.min(100, n), ...win }); }
+    const win = r && r.win ? { win: r.win } : {}; if (whole) await this.req({ op: 'keys', combo: key('ctrl+a'), repeat: 1, ...win }); else { let n = [...text].length; if (want !== text || [...got].length < n) throw wrong(got); for (; n > 0; n -= 100) await this.req({ op: 'keys', combo: 'backspace', repeat: Math.min(100, n), ...win }); }
     await this.write(text, 0, { how: 'packet', gap: 24, rounds: 3, ...win }); got = await read(); if (got && got !== true) throw wrong(got); return r;
   }
   lead() { return { deliberate: 420, balanced: 150, fast: 0 }[this.speed] ?? 0; }
@@ -147,9 +149,9 @@ class Hands {
   // A place by its name, as the AI gives it: an app, a site, a folder or an address.
   async place(what) {
     const no = (m) => { this.lost(this.pending); throw Object.assign(new Error(m), { known: true }); }, to = (id) => { this.launched = { id, t: performance.now() }; return this.start({ op: 'open', target: id }); };
-    if (/^(?:https?|mailto|ms-settings|spotify):/i.test(what)) return to(what); const r = resolvePlace(what, { apps: this.apps, country: this.country }, 'app');
+    if ((MAC ? /^(?:https?|mailto|x-apple\.systempreferences|spotify):/i : /^(?:https?|mailto|ms-settings|spotify):/i).test(what)) return to(what); const r = resolvePlace(what, { apps: this.apps, country: this.country }, 'app');
     if (r && r.q >= 0.72) { if (r.kind !== 'app') return to(r.url); this.opening(r.id); this.launched = { id: r.id, t: performance.now() }; return this.start({ op: 'launch', app: r.id }); }
-    if (/^[\\/]{2}/.test(what)) no('addresses of other computers on the network are not opened directly'); if (/^[a-z]:[\\/]|^%/i.test(what)) return to(what); if (/^\S+\.\S{2,}$/.test(what)) return to('https://' + what); return no(`could not find an app called ${what}`);
+    if (/^[\\/]{2}|^(?:smb|afp|nfs|ftp):/i.test(what)) no('addresses of other computers on the network are not opened directly'); if ((MAC ? /^(?:\/|~(?:\/|$))/ : /^[a-z]:[\\/]|^%/i).test(what)) return to(what); if (/^\S+\.\S{2,}$/.test(what)) return to('https://' + what); return no(`could not find an app called ${what}`);
   }
   // Windows silently ignores what a normal program presses in a window that runs as administrator. Say so instead of pretending it worked.
   async outOfReach() {
@@ -163,12 +165,12 @@ class Hands {
     switch (a.op) {
       case 'click': case 'hover': { const p = a.el ? { x: a.el.x + a.el.w / 2 | 0, y: a.el.y + a.el.h / 2 | 0 } : await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, a.op === 'click'); if (a.op === 'hover') return this.req({ op: 'move', x: p.x, y: p.y, ms: 0 }); const tops = a.el ? this.elsTops : v && v.tops; return this.press({ x: p.x, y: p.y, button: a.button || 'left', count: a.count || 1, mods: a.mods || '', back: this.keepPointer && !a.stay, ...(tops ? { tops } : {}) }); }
       case 'type': return this.proof(a.text, await this.write(a.text, { deliberate: 60, balanced: 180 }[this.speed] || 0, { unseen: a.unseen, ...(a.win ? { win: a.win } : {}) }));
-      case 'fill': { const p = await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, true); const c = await this.press({ x: p.x, y: p.y, button: 'left', count: 1, mods: '', into: true, ...(v && v.tops ? { tops: v.tops } : {}) }), win = c.win ? { win: c.win } : {}; if (c.in === false) throw Object.assign(new Error('the keyboard did not go into that box, so nothing was typed'), { known: true });  /* or the text of another box would be replaced */ if (c.in === undefined) await sleep(25); await this.req({ op: 'keys', combo: 'ctrl+a', repeat: 1, ...win }); if (!a.text) return this.req({ op: 'keys', combo: 'backspace', repeat: 1, inText: true, ...win });  /* not Delete, and only in a text box: in a list of files that would be the end of all of them */ return this.proof(a.text, await this.write(a.text, 0, win), true); }
+      case 'fill': { const p = await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, true); const c = await this.press({ x: p.x, y: p.y, button: 'left', count: 1, mods: '', into: true, ...(v && v.tops ? { tops: v.tops } : {}) }), win = c.win ? { win: c.win } : {}; if (c.in === false) throw Object.assign(new Error('the keyboard did not go into that box, so nothing was typed'), { known: true });  /* or the text of another box would be replaced */ if (c.in === undefined) await sleep(25); await this.req({ op: 'keys', combo: key('ctrl+a'), repeat: 1, ...win }); if (!a.text) return this.req({ op: 'keys', combo: 'backspace', repeat: 1, inText: true, ...win });  /* not Delete, and only in a text box: in a list of files that would be the end of all of them */ return this.proof(a.text, await this.write(a.text, 0, win), true); }
       case 'keys': return this.req({ op: 'keys', combo: a.combo, repeat: a.repeat || 1, ...(a.win ? { win: a.win } : {}) });
       case 'hold': return this.req({ op: 'hold', combo: a.combo, ms: a.ms, ...(a.win ? { win: a.win } : {}) });
       case 'scroll': { let p = a.at && v ? await this.spot(v, a.at) : null; if (!p && v && v.ow) p = v.ow; const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[a.dir]; if (p) this.onCursor({ x: p.x, y: p.y, ms: 110 }); return this.req({ op: 'scroll', ...(p ? { x: p.x, y: p.y } : {}), dx: d[0] * a.n, dy: d[1] * a.n, gap: 5 }); }
       case 'drag': { const pts = []; for (const q of a.path) { const p = await this.spot(v, q); if (!p) throw Object.assign(new Error('a point of that drag is missing'), { known: true }); pts.push([p.x, p.y]); } let len = 0; for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); const ms = Math.min(1500, Math.max(90, len * (this.speed === 'fast' ? 0.35 : 0.9))); await this.arrive({ x: pts[0][0], y: pts[0][1] }); const last = pts[pts.length - 1]; this.onCursor({ x: last[0], y: last[1], ms, path: pts }); return this.req({ op: 'drag', path: pts, ms, ...(v && v.tops ? { tops: v.tops } : {}) }, 9000); }
-      case 'open': { const p = a.where, just = p && p.url && this.launched && this.launched.id === p.url && performance.now() - this.launched.t < 15000; if (just && this.windows.some((w) => w.front && BROWSER.test(w.exe) && isIn(w, p))) { await this.req({ op: 'keys', combo: 'ctrl+l', repeat: 1 }); await sleep(40); await this.req({ op: 'type', text: a.url }); return this.req({ op: 'keys', combo: 'enter', repeat: 1 }); }  /* "open YouTube and search for lofi": in the tab that was just opened */ this.launched = { id: a.url, t: performance.now() }; return this.start({ op: 'open', target: a.url }); }
+      case 'open': { const p = a.where, just = p && p.url && this.launched && this.launched.id === p.url && performance.now() - this.launched.t < 15000; if (just && this.windows.some((w) => w.front && BROWSER.test(w.exe) && isIn(w, p))) { await this.req({ op: 'keys', combo: key('ctrl+l'), repeat: 1 }); await sleep(40); await this.req({ op: 'type', text: a.url }); return this.req({ op: 'keys', combo: 'enter', repeat: 1 }); }  /* "open YouTube and search for lofi": in the tab that was just opened */ this.launched = { id: a.url, t: performance.now() }; return this.start({ op: 'open', target: a.url }); }
       case 'launch': this.launched = { id: a.app, t: performance.now() }; return this.start({ op: 'launch', app: a.app });
       case 'find': { if (a.where) return this.find(a); const s = seek(a.place, a.text, { apps: this.apps, windows: this.windows, country: this.country }); if (!s) throw Object.assign(new Error(`there is no app or site called ${a.place} here`), { known: true }); return this.do(s, v); }
       case 'place': return this.place(a.what);
@@ -186,7 +188,7 @@ class Hands {
   openAt(p) { const l = this.windows.filter((w) => isIn(w, p) && (!p.id || !BROWSER.test(w.exe) || (p.front && w.front) || plain(w.title) === p.key)); return l.find((w) => w.front) || l.find((w) => !w.min) || l[0] || null; }
   async find(a) {
     const p = a.where, n = (this.jobN = (this.jobN || 0) + 1), go = () => { if (this.jobN !== n) throw Object.assign(new Error('cancelled'), { quiet: true }); }, press = (combo) => this.req({ op: 'keys', combo, repeat: 1 }), fail = (m) => { throw Object.assign(new Error(m), { known: true }); };
-    if (p.kind === 'files' && a.text) { this.opening(); return this.req({ op: 'files', text: a.text }); } if (p.kind === 'page') { await press('ctrl+f'); if (!a.text) return { ok: true }; await sleep(140); await this.req({ op: 'type', text: a.text }); return press('enter'); }
+    if (p.kind === 'files' && a.text) { this.opening(); return this.req({ op: 'files', text: a.text }); } if (p.kind === 'page') { await press(key('ctrl+f')); if (!a.text) return { ok: true }; await sleep(140); await this.req({ op: 'type', text: a.text }); return press('enter'); }
     if (p.kind === 'files') p.id = (resolvePlace('file explorer', { apps: this.apps }, 'app') || {}).id;
     await this.refreshWindows(); const w = this.openAt(p), just = this.launched && this.launched.id === (p.id || p.url) && performance.now() - this.launched.t < 15000, fresh = !w;
     if (w) { if (!w.front) await this.req({ op: 'win', what: 'focus', hwnd: w.hwnd }); } else if (!just) { if (!p.id && !p.url) fail('could not find ' + p.name); this.opening(p.id); this.launched = { id: p.id || p.url, t: performance.now() }; await this.start(p.id ? { op: 'launch', app: p.id } : { op: 'open', target: p.url }); }
@@ -199,11 +201,11 @@ class Hands {
         if (t - t0 > limit) fail(here ? `the search box in ${p.name} did not show up` : `${p.name} did not open`); await sleep(60);
       }
     } finally { if (this.jobN === n) await this.busy(true); }
-    this.pending = null; this.dirty = true; if (p.kind === 'browser') { if (!a.text) return { ok: true }; await press('ctrl+t'); await sleep(160); await this.req({ op: 'type', text: a.text }); return press('enter'); }
+    this.pending = null; this.dirty = true; if (p.kind === 'browser') { if (!a.text) return { ok: true }; await press(key('ctrl+t')); await sleep(160); await this.req({ op: 'type', text: a.text }); return press('enter'); }
     let on = null; const inBox = async () => { for (let k = 0; k < 9; k++) { go(); const u = await this.scan(), f = on = u && u.ok && u.els.find((e) => e.f) || null; if (f && (LOOKING.test(`${f.n || ''} ${f.v || ''}`) || (box && f.r === box.r && Math.abs(f.x - box.x) < 60 && Math.abs(f.y - box.y) < 40) || (tried && /^(?:field|dropdown)$/.test(f.r) && !WRITING.test(f.n || '')))) return true; await sleep(40); } return false; };
     let ok = false; if (box) { const q = await this.link.request({ op: 'where', i: box.i, gen: box.gen }, 600).catch(() => null), b = q && q.ok ? q : box, at = { x: Math.round(b.x + Math.min(b.w / 2, 120)), y: Math.round(b.y + b.h / 2) }; await this.arrive(at, true); await this.press({ x: at.x, y: at.y, button: 'left', count: 1, mods: '', back: this.keepPointer, ...(box.tops ? { tops: box.tops } : {}) }); if (box.r === 'button') tried = true; ok = await inBox(); }
-    if (!ok) { tried = true; await press(p.keys || 'ctrl+f'); ok = await inBox(); if (!ok && (!p.keys || box || (on && WRITING.test(on.n || '')))) fail(`the search box in ${p.name} did not show up`); }  /* some apps do not say what is in them: there the keys have to be trusted */
-    if (a.text) { await press('ctrl+a'); await this.proof(a.text, await this.req({ op: 'type', text: a.text }), true); if (p.enter) await press('enter'); } return { ok: true, empty: !a.text };
+    if (!ok) { tried = true; await press(p.keys || key('ctrl+f')); ok = await inBox(); if (!ok && (!p.keys || box || (on && WRITING.test(on.n || '')))) fail(`the search box in ${p.name} did not show up`); }  /* some apps do not say what is in them: there the keys have to be trusted */
+    if (a.text) { await press(key('ctrl+a')); await this.proof(a.text, await this.req({ op: 'type', text: a.text }), true); if (p.enter) await press('enter'); } return { ok: true, empty: !a.text };
   }
   settle({ quiet = 90, max = 2500, after = 220, cells = 2 } = {}) { return this.link.request({ op: 'settle', quiet, max, after, cells }, max + 2000).catch(() => null); }
   zoom(v, b) { return this.link.request({ op: 'shot', w: 1100, h: 800, q: 0.8, crop: b.map((n) => Math.round(n * v.k)) }).then((r) => (r.ok ? r.img : null)); }

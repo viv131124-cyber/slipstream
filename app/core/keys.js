@@ -1,15 +1,18 @@
 // One spelling for every key, whatever the AI or the person calls it, so that the safety check and the helper always see the same thing.
+const { MAC } = require('./os');
 const MOD = { ctrl: 'ctrl', control: 'ctrl', ctl: 'ctrl', lctrl: 'ctrl', rctrl: 'ctrl', cmd: 'ctrl', command: 'ctrl', alt: 'alt', option: 'alt', opt: 'alt', lalt: 'alt', ralt: 'alt', altgr: 'alt', shift: 'shift', lshift: 'shift', rshift: 'shift', win: 'win', windows: 'win', winkey: 'win', windowskey: 'win', super: 'win', meta: 'win' };
+if (MAC) for (const k of ['cmd', 'command', 'win', 'windows', 'winkey', 'windowskey', 'super', 'meta', 'lcmd', 'rcmd']) MOD[k] = 'cmd';  // here Ctrl and Cmd are two different keys
 const KEY = { enter: 'enter', return: 'enter', ret: 'enter', enterkey: 'enter', kpenter: 'enter', numenter: 'enter', numpadenter: 'enter', tab: 'tab', esc: 'esc', escape: 'esc', space: 'space', spacebar: 'space', backspace: 'backspace', bksp: 'backspace', back: 'backspace', delete: 'delete', del: 'delete', kpdelete: 'delete', numpaddelete: 'delete', insert: 'insert', ins: 'insert', home: 'home', end: 'end',
   pageup: 'pageup', pgup: 'pageup', prior: 'pageup', pagedown: 'pagedown', pgdn: 'pagedown', pgdown: 'pagedown', next: 'pagedown', left: 'left', right: 'right', up: 'up', down: 'down', arrowleft: 'left', arrowright: 'right', arrowup: 'up', arrowdown: 'down', leftarrow: 'left', rightarrow: 'right', uparrow: 'up', downarrow: 'down', capslock: 'capslock', caps: 'capslock', printscreen: 'printscreen', prtsc: 'printscreen', prtscn: 'printscreen', prtscr: 'printscreen', print: 'printscreen', menu: 'menu', apps: 'menu', contextmenu: 'menu',
-  volumeup: 'volumeup', volumedown: 'volumedown', volumemute: 'volumemute', mute: 'volumemute', playpause: 'playpause', play: 'playpause', pause: 'playpause', nexttrack: 'nexttrack', prevtrack: 'prevtrack', browserback: 'browserback', browserforward: 'browserforward', plus: 'plus', minus: 'minus', equal: 'equal', equals: 'equal', comma: 'comma', period: 'period', dot: 'period', slash: 'slash', kpadd: 'kp_add', kpsubtract: 'kp_subtract', kpmultiply: 'kp_multiply', kpdivide: 'kp_divide' };
+  volumeup: 'volumeup', volumedown: 'volumedown', volumemute: 'volumemute', mute: 'volumemute', playpause: 'playpause', play: 'playpause', pause: 'playpause', nexttrack: 'nexttrack', prevtrack: 'prevtrack', browserback: 'browserback', browserforward: 'browserforward', plus: 'plus', minus: 'minus', equal: 'equal', equals: 'equal', comma: 'comma', period: 'period', dot: 'period', slash: 'slash', kpadd: 'kp_add', kpsubtract: 'kp_subtract', kpmultiply: 'kp_multiply', kpdivide: 'kp_divide', showdesktop: 'showdesktop', missioncontrol: 'missioncontrol', exposé: 'missioncontrol', fn: 'fn', globe: 'fn', forwarddelete: 'delete', fwddelete: 'delete', forwarddel: 'delete' };
+if (MAC) { KEY.delete = 'backspace'; KEY.del = 'backspace'; }  // the key that says "delete" on a Mac is Backspace
 const M = Object.keys(MOD).join('|'), DASHED = new RegExp(`^((?:${M})(?:-(?:${M}))*)-(.+)$`);
 
 // "Ctrl + Shift-T" -> "ctrl+shift+t"; "Return" -> "enter"; "page down" -> "pagedown"; null when it is not a key.
 function combo(t) {
   let s = String(t == null ? '' : t).trim().toLowerCase(); if (s.length > 2) s = s.replace(/^["'`<{(\[]\s*(.+?)\s*["'`>})\]]$/, '$1'); if (!s) return null; s = s.replace(/\s*\+\s*/g, '+').replace(DASHED, (_, m, k) => m.replace(/-/g, '+') + '+' + k).replace(/\+\+$/, '+plus').replace(/^\+$/, 'plus');
   const mods = new Set(), keys = []; for (const p of s.split('+')) { const x = p.length > 1 ? p.replace(/[\s_-]+/g, '') : p; if (Object.hasOwn(MOD, x)) mods.add(MOD[x]); else if (Object.hasOwn(KEY, x)) keys.push(KEY[x]); else if (/^f(?:[1-9]|1\d|2[0-4])$/.test(x) || /^\S$/u.test(x)) keys.push(x); else return null; }
-  return [...['ctrl', 'alt', 'shift', 'win'].filter((m) => mods.has(m)), ...keys].join('+') || null;
+  return [...['ctrl', 'alt', 'shift', 'win', 'cmd'].filter((m) => mods.has(m)), ...keys].join('+') || null;
 }
 // "left x3", "down, down, enter", "ctrl+a then delete" -> [{ combo, repeat }], or null
 function combos(t) {

@@ -21,7 +21,7 @@ inline bool glide(int x, int y, double ms) {
 }
 
 // --- keys. Where a letter is depends on the keyboard layout, so the layout is asked, and again whenever it is changed.
-struct Key { CGKeyCode code = 0; CGEventFlags mod = 0; bool shift = false; int media = -1; };
+struct Key { CGKeyCode code = 0; CGEventFlags mod = 0; bool shift = false; int media = -1; const char* dock = nullptr; };
 struct Layout { std::map<UniChar, std::pair<CGKeyCode, bool>> at; };
 inline std::mutex g_layM; inline Layout g_lay;
 inline void readLayout() {  // main thread only
@@ -35,21 +35,21 @@ inline bool keyOf(std::string k, Key& out) {
     {"cmd", {55, cmd}}, {"command", {55, cmd}}, {"win", {55, cmd}}, {"super", {55, cmd}}, {"meta", {55, cmd}}, {"ctrl", {59, ctrl}}, {"control", {59, ctrl}}, {"alt", {58, opt}}, {"option", {58, opt}}, {"shift", {56, sh}}, {"fn", {63, fn}},
     {"enter", {36}}, {"return", {36}}, {"tab", {48}}, {"space", {49}}, {"backspace", {51}}, {"esc", {53}}, {"escape", {53}}, {"delete", {117}}, {"insert", {114}}, {"home", {115}}, {"end", {119}}, {"pageup", {116}}, {"pagedown", {121}}, {"left", {123}}, {"right", {124}}, {"down", {125}}, {"up", {126}}, {"capslock", {57}}, {"kp_enter", {76}}, {"kp_add", {69}}, {"kp_subtract", {78}}, {"kp_multiply", {67}}, {"kp_divide", {75}},
     {"f1", {122}}, {"f2", {120}}, {"f3", {99}}, {"f4", {118}}, {"f5", {96}}, {"f6", {97}}, {"f7", {98}}, {"f8", {100}}, {"f9", {101}}, {"f10", {109}}, {"f11", {103}}, {"f12", {111}}, {"f13", {105}}, {"f14", {107}}, {"f15", {113}}, {"f16", {106}}, {"f17", {64}}, {"f18", {79}}, {"f19", {80}}, {"f20", {90}},
-    {"playpause", {0, 0, false, NX_KEYTYPE_PLAY}}, {"nexttrack", {0, 0, false, NX_KEYTYPE_NEXT}}, {"prevtrack", {0, 0, false, NX_KEYTYPE_PREVIOUS}}, {"volumeup", {0, 0, false, NX_KEYTYPE_SOUND_UP}}, {"volumedown", {0, 0, false, NX_KEYTYPE_SOUND_DOWN}}, {"volumemute", {0, 0, false, NX_KEYTYPE_MUTE}}, {"brightnessup", {0, 0, false, NX_KEYTYPE_BRIGHTNESS_UP}}, {"brightnessdown", {0, 0, false, NX_KEYTYPE_BRIGHTNESS_DOWN}} };
+    {"playpause", {0, 0, false, NX_KEYTYPE_PLAY}}, {"nexttrack", {0, 0, false, NX_KEYTYPE_NEXT}}, {"prevtrack", {0, 0, false, NX_KEYTYPE_PREVIOUS}}, {"volumeup", {0, 0, false, NX_KEYTYPE_SOUND_UP}}, {"volumedown", {0, 0, false, NX_KEYTYPE_SOUND_DOWN}}, {"volumemute", {0, 0, false, NX_KEYTYPE_MUTE}}, {"brightnessup", {0, 0, false, NX_KEYTYPE_BRIGHTNESS_UP}}, {"brightnessdown", {0, 0, false, NX_KEYTYPE_BRIGHTNESS_DOWN}}, {"showdesktop", {0, 0, false, -1, "com.apple.showdesktop.awake"}}, {"missioncontrol", {0, 0, false, -1, "com.apple.expose.awake"}} };
   auto i = m.find(k); if (i != m.end()) { out = i->second; return true; } static const std::map<std::string, std::string> named = {{"plus", "+"}, {"minus", "-"}, {"equal", "="}, {"comma", ","}, {"period", "."}, {"slash", "/"}}; auto a = named.find(k); if (a != named.end()) k = a->second;
   NSString* s = ns(k); if (s.length != 1) return false; const UniChar c = [s characterAtIndex:0]; std::lock_guard<std::mutex> g(g_layM); auto w = g_lay.at.find(c); if (w == g_lay.at.end() && c == '+') w = g_lay.at.find('='); if (w == g_lay.at.end()) return false; out = {w->second.first, 0, w->second.second}; return true;
 }
 inline void mediaKey(int k, bool up) { @autoreleasepool { NSEvent* e = [NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint modifierFlags:(up ? 0xb00 : 0xa00) timestamp:0 windowNumber:0 context:nil subtype:8 data1:((k << 16) | ((up ? 0xb : 0xa) << 8)) data2:-1]; CGEventRef c = e.CGEvent; if (c) post((CGEventRef)CFRetain(c)); } }
 // The arrows, Home, F5 and so on carry marks of their own that programs look at, so ours are added to what macOS puts there.
 inline void sendKey(const Key& k, bool up, CGEventFlags f) {
-  if (k.media >= 0) return mediaKey(k.media, up); CGEventRef e = CGEventCreateKeyboardEvent(src(), k.code, !up); if (!e) return; if (k.mod) CGEventSetType(e, kCGEventFlagsChanged);
+  if (k.media >= 0) return mediaKey(k.media, up); if (k.dock) { typedef void (*F)(CFStringRef, int); static F f_ = (F)dlsym(RTLD_DEFAULT, "CoreDockSendNotification"); if (f_ && !up) f_((__bridge CFStringRef)ns(k.dock), 0); return; }  /* these have no key of their own on every keyboard */ CGEventRef e = CGEventCreateKeyboardEvent(src(), k.code, !up); if (!e) return; if (k.mod) CGEventSetType(e, kCGEventFlagsChanged);
   CGEventFlags own = CGEventGetFlags(e) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNonCoalesced); CGEventSetFlags(e, k.mod ? f | kCGEventFlagMaskNonCoalesced : f | own); post(e);
 }
 inline std::vector<std::string> splitKeys(const std::string& s) { std::vector<std::string> v; std::string c; for (size_t i = 0; i < s.size(); i++) { if (s[i] == '+' && !c.empty()) { v.push_back(c); c.clear(); } else if (s[i] != ' ') c += s[i]; } if (!c.empty()) v.push_back(c); return v; }
 struct Held {  // presses keys now and always lets go of them, even when cancelled
   std::vector<Key> k; bool ok = true; std::string bad; CGEventFlags f = 0;
   explicit Held(const std::string& combo) {
-    for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) { ok = false; bad = n; return; } k.push_back(x); } bool mods = false; for (auto& x : k) if (x.mod) mods = true; for (size_t i = 0; i < k.size(); i++) if (k[i].shift && !(mods && !ispunct(0))) { Key s; keyOf("shift", s); k.insert(k.begin() + (long)i, s); break; }
+    for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) { ok = false; bad = n; return; } k.push_back(x); } bool mods = false; for (auto& x : k) if (x.mod) mods = true; for (size_t i = 0; i < k.size(); i++) if (k[i].shift && !mods) { Key s; keyOf("shift", s); k.insert(k.begin() + (long)i, s); break; }
     std::stable_sort(k.begin(), k.end(), [](const Key& a, const Key& b) { return (a.mod != 0) > (b.mod != 0); }); for (auto& x : k) { f |= x.mod; sendKey(x, false, f); }
   }
   ~Held() { if (ok) for (size_t i = k.size(); i--;) { f &= ~k[i].mod; for (size_t j = 0; j < i; j++) f |= k[j].mod; sendKey(k[i], true, f); } }

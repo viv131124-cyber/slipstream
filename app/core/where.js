@@ -1,5 +1,5 @@
 // What a name means: an app, a site, an open window, their files or the web. Used to open things, and to find out where something should be looked for.
-const { norm, tight, sim, phon, alike } = require('./words'); const { SITES, APPS, LOOK, OWN, local } = require('./places');
+const { norm, tight, sim, phon, alike } = require('./words'); const { SITES, APPS, LOOK, OWN, local } = require('./places'); const { MAC } = require('./os');
 
 const plain = (s) => norm(s).replace(/\+/g, ' plus').replace(/\s+/g, ' ').trim();  // "Notepad++" is said "notepad plus plus"
 const EXTRA = new Set('desktop app beta messenger launcher client for windows workplace player classic web browser gx new'.split(' ')), base = (n) => { const w = plain(n).split(' '); while (w.length > 1 && EXTRA.has(w[w.length - 1])) w.pop(); return w.join(' '); };
@@ -27,8 +27,8 @@ function resolvePlace(said, ctx, prefer) {
 }
 
 // --- the place in "look for X in Y". Strict: in "flights to London in May", May is not an app.
-const WEB = /^(?:web|the web|internet|the internet|net|online|google|google search|browser|the browser|web browser|bing|duckduckgo)$/, FILES = /^(?:files?|my files?|computer|pc|laptop|hard drive|file explorer|windows explorer|explorer|documents|downloads|folders?|my folders?|this pc|this computer)$/;
-const NET = /^(?:google chrome|microsoft edge|firefox|mozilla firefox|opera|brave|vivaldi|arc|duckduckgo|chromium|tor)$/;
+const WEB = /^(?:web|the web|internet|the internet|net|online|google|google search|browser|the browser|web browser|bing|duckduckgo)$/, FILES = /^(?:files?|my files?|computer|pc|laptop|hard drive|file explorer|windows explorer|explorer|documents|downloads|folders?|my folders?|this pc|this computer|finder|(?:my |this )?mac(?:book)?)$/;
+const NET = /^(?:safari|google chrome|microsoft edge|firefox|mozilla firefox|opera|brave|vivaldi|arc|duckduckgo|chromium|tor)$/;
 const siteName = (s) => Object.keys(SITES).find((n) => n === s || tight(n) === tight(s)), sameSite = (n) => (LOOK[n] ? n : Object.keys(LOOK).find((k) => SITES[k] && SITES[k] === SITES[n]) || n);
 // A name that is on no list may be a known one that was heard wrong. Only for names that are long enough to be sure, and never for the words of a normal sentence in between.
 const SOUNDS = Object.keys(SITES).map((n) => [n, phon(n)]);
@@ -48,21 +48,21 @@ function exactly(said, ctx) {
 }
 const FIX = { youtube: 'YouTube', whatsapp: 'WhatsApp', tiktok: 'TikTok', ebay: 'eBay', github: 'GitHub', linkedin: 'LinkedIn', soundcloud: 'SoundCloud', 'youtube music': 'YouTube Music' }; const title = (n) => FIX[n] || n.replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
-const BROWSER = /^(?:chrome|msedge|firefox|opera|opera_gx|launcher|brave|vivaldi|arc|iexplore|waterfox|librewolf|duckduckgo|chromium|tor|zen)\.exe$/i, EXE = { 'microsoft teams': /^(?:ms-)?teams/i, outlook: /^(?:olk|outlook)/i, 'microsoft store': /^winstore/i, settings: /^systemsettings/i, 'file explorer': /^explorer\.exe$/i };
+const BROWSER = MAC ? /^(?:safari(?: technology preview)?|google chrome(?: beta| dev| canary| for testing)?|chromium|microsoft edge(?: beta| dev| canary)?|firefox(?: developer edition| nightly)?|opera(?: gx)?|brave browser|vivaldi|arc|dia|zen(?: browser)?|orion|duckduckgo|tor browser|waterfox|librewolf|chatgpt atlas|comet|helium)$/i : /^(?:chrome|msedge|firefox|opera|opera_gx|launcher|brave|vivaldi|arc|iexplore|waterfox|librewolf|duckduckgo|chromium|tor|zen)\.exe$/i, FILER = MAC ? /^finder$/i : /^explorer\.exe$/i, EXE = MAC ? { 'microsoft teams': /^microsoft teams/i, outlook: /^(?:microsoft )?outlook/i, 'microsoft store': /^app store$/i, 'app store': /^app store$/i, settings: /^system (?:settings|preferences)$/i, 'system settings': /^system (?:settings|preferences)$/i, 'file explorer': /^finder$/i, 'apple music': /^music$/i, mail: /^mail$/i } : { 'microsoft teams': /^(?:ms-)?teams/i, outlook: /^(?:olk|outlook)/i, 'microsoft store': /^winstore/i, settings: /^systemsettings/i, 'file explorer': /^explorer\.exe$/i };
 // Does this window belong to that place? In a browser it is the name of the site in the title that counts, for apps the name of the program or of the window.
 function isIn(w, place) {
-  const k = place.key || base(place.name || ''), exe = w.exe || '', web = BROWSER.test(exe); if (!web && (EXE[k] ? EXE[k].test(exe) : k.length > 2 && tight(exe.replace(/\.exe$/i, '')).toLowerCase().startsWith(tight(k)))) return true; if (/^explorer\.exe$/i.test(exe)) return false;
+  const k = place.key || base(place.name || ''), exe = w.exe || '', web = BROWSER.test(exe); if (!web && (EXE[k] ? EXE[k].test(exe) : k.length > 2 && tight(exe.replace(/\.exe$/i, '')).toLowerCase().startsWith(tight(k)))) return true; if (FILER.test(exe)) return false;
   return (w.title || '').replace(/[\u200b-\u200f\u202a-\u202e]/g, '').split(/ [-–—|•·:] | \| /).some((t) => { const x = plain(t.replace(/^\s*\(\d+\+?\)\s*/, '').replace(/\s*\(\d+\+?\)\s*$/, '')); return x === k || x === k + ' web' || (!web && base(x) === k); });
 }
-// These come with Windows, so being installed does not mean that they are used.
-const PRE = new Set(['microsoft teams', 'phone link', 'skype', 'outlook', 'mail']);
+// These come with Windows, so being installed does not mean that they are used. On a Mac they are what is left when there is nothing else.
+const PRE = new Set(MAC ? ['messages', 'mail', 'music', 'apple music'] : ['microsoft teams', 'phone link', 'skype', 'outlook', 'mail']);
 // Which of these is in front, open, was used last, or is installed.
 function own(kind, ctx) {
   const list = OWN[kind], front = { title: ctx.title, exe: ctx.exe }, get = (k) => named(k, ctx) || { kind: 'app', key: k, name: title(k) }; let k = list.find((n) => isIn(front, { key: n })); if (k) return { ...get(k), front: true };
-  for (const w of ctx.windows || []) if (!w.min && (k = list.find((n) => isIn(w, { key: n })))) return get(k); if (ctx.last && list.includes(ctx.last.key)) return ctx.last; for (const n of list) { if (PRE.has(n)) continue; const p = named(n, ctx); if (p && p.kind === 'app') return p; } return null;
+  for (const w of ctx.windows || []) if (!w.min && (k = list.find((n) => isIn(w, { key: n })))) return get(k); if (ctx.last && list.includes(ctx.last.key)) return ctx.last; for (const n of list) { if (PRE.has(n)) continue; const p = named(n, ctx); if (p && p.kind === 'app') return p; } if (MAC) for (const n of list) { const p = PRE.has(n) && named(n, ctx); if (p && p.kind === 'app') return p; } return null;
 }
 // The place in front, if it is one that has a search of its own.
 const PLACES = [...new Set([...OWN.messages, ...OWN.music, ...OWN.mail, ...Object.keys(LOOK).filter((k) => k !== 'google'), 'settings', 'file explorer'])];
 function inFront(ctx) { const f = { title: ctx.title, exe: ctx.exe }; if (!f.title && !f.exe) return null; const k = PLACES.find((n) => isIn(f, { key: n })); return k ? { ...(named(k, ctx) || { kind: 'app', key: k, name: title(k) }), front: true } : null; }
-const NOLOOK = /^(?:notepad\+*|notepad plus plus|paint|calculator|word|excel|powerpoint|snipping tool|clock|camera|terminal|windows terminal|command prompt|windows powershell|task manager|wordpad)$/;
-module.exports = { NOLOOK, plain, base, scoreName, resolvePlace, named, isIn, own, inFront, heard, BROWSER };
+const NOLOOK = /^(?:notepad\+*|notepad plus plus|paint|calculator|word|excel|powerpoint|snipping tool|clock|camera|terminal|windows terminal|command prompt|windows powershell|task manager|wordpad|textedit|preview|stickies|activity monitor|iterm|pages|numbers|keynote|screenshot|quicktime player)$/;
+module.exports = { NOLOOK, plain, base, scoreName, resolvePlace, named, isIn, own, inFront, heard, BROWSER, FILER };

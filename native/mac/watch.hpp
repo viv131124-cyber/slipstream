@@ -8,14 +8,14 @@ inline std::atomic<double> g_lastUser{0};
 inline std::mutex g_boxM; inline std::vector<RECT> g_boxes;  // the parts of our own drawing that can be pressed
 inline bool overUs(POINT p) { std::lock_guard<std::mutex> l(g_boxM); for (auto& b : g_boxes) if (inside(b, p)) return true; return false; }
 // The same for a window of ours that is no drawing.
-inline bool isOurs(POINT p) { if (overUs(p)) return true; const auto v = rawWindows(); const Win* w = topAt(v, p); return w && w->pid == g_us; }
+inline bool isOurs(POINT p) { if (overUs(p)) return true; const uint32_t id = hitAt(p); return id && pidOfWindow(id) == g_us; }
 
 struct Watch {
-  std::thread th; CFRunLoopRef loop = nullptr; CFMachPortRef tap = nullptr; std::atomic<bool> up{false}, over{false}; POINT last{-1, -1}; bool had = false; double moved = 0, movedT = 0, lastTold = 0, lastEsc = 0; bool tabDown = false, escDown = false;
+  std::thread th; CFRunLoopRef loop = nullptr; CFMachPortRef tap = nullptr; std::atomic<bool> up{false}, over{false}; POINT last{-1, -1}; bool had = false; double moved = 0, movedT = 0, lastEsc = 0; bool tabDown = false, escDown = false;
 
   void user(const char* kind) {
     const double t = nowMs(); g_lastUser = t; if (!g_agentBusy) return; stopAll(); g_agentBusy = false;  // stop at once, here, without waiting for the app
-    if (t - lastTold > 150) { lastTold = t; g_out.json(W().k("ev").v("user").k("kind").v(kind).done()); }
+    g_out.json(W().k("ev").v("user").k("kind").v(kind).done());
   }
   CGEventRef on(CGEventType t, CGEventRef e) {
     if (t == kCGEventTapDisabledByTimeout || t == kCGEventTapDisabledByUserInput) { if (tap) CGEventTapEnable(tap, true); return e; } const bool ours = CGEventGetIntegerValueField(e, kCGEventSourceUserData) == SLIP_MAGIC; const CGPoint c = CGEventGetLocation(e); const POINT p{(LONG)std::lround(c.x), (LONG)std::lround(c.y)};

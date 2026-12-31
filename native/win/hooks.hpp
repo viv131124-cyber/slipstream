@@ -7,12 +7,12 @@ inline std::atomic<double> g_lastUser{0};
 inline void noteFront(HWND h);
 
 struct Hooks {
-  std::thread th; DWORD tid = 0; HHOOK m = nullptr, k = nullptr; static inline POINT last{-1, -1}; static inline double moved = 0, movedT = 0, lastTold = 0, lastEsc = 0; static inline bool tabDown = false, escDown = false;
+  std::thread th; DWORD tid = 0; HHOOK m = nullptr, k = nullptr; static inline POINT last{-1, -1}; static inline double moved = 0, movedT = 0, lastEsc = 0; static inline bool tabDown = false, escDown = false;
 
   static bool aside(DWORD k) { return (k >= VK_VOLUME_MUTE && k <= VK_MEDIA_PLAY_PAUSE) || k == VK_SNAPSHOT || k == 0xFF || k == VK_CAPITAL || k == VK_NUMLOCK; }  // volume, media, screenshots, brightness: nobody wants to stop the work with those
   static void user(const char* kind) {
     double t = nowMs(); g_lastUser = t; if (!g_agentBusy) return; stopAll(); g_agentBusy = false;  // stop at once, here, without waiting for the app
-    if (t - lastTold > 150) { lastTold = t; g_out.json(W().k("ev").v("user").k("kind").v(kind).done()); }
+    g_out.json(W().k("ev").v("user").k("kind").v(kind).done());
   }
   static LRESULT CALLBACK mouse(int c, WPARAM w, LPARAM l) {
     if (c == HC_ACTION) {

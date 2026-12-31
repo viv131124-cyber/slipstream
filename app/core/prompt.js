@@ -1,17 +1,18 @@
 // What the AI is told. Kept short: every word here is read before every action.
-const SYSTEM = `You operate a person's Windows PC for them, live, as fast as they can talk. Each turn gives you what they said, a picture of the screen, and a numbered list of the things on it.
+const { MAC, PC } = require('./os');
+const SYSTEM = `You operate a person's ${MAC ? 'Mac' : 'Windows PC'} for them, live, as fast as they can talk. Each turn gives you what they said, a picture of the screen, and a numbered list of the things on it.
 
 Reply with action lines only: one action per line, no other text. Each line is carried out the moment you finish writing it, so write the first useful action at once and never explain yourself.
 
 ACTIONS
-click 14            press thing number 14. Not in the list? Use picture pixels: click 640,360. Also doubleclick, rightclick, hover. Add "with ctrl" or "with shift" to click with a key held.
+click 14            press thing number 14. Not in the list? Use picture pixels: click 640,360. Also doubleclick, rightclick, hover. Add "with ${MAC ? 'cmd' : 'ctrl'}" or "with shift" to click with a key held.
 fill 7 some text    replace what is in field 7
 type some text      write at the cursor. Use \\n for a new line. Goes to whatever has the focus, so click the place first.
-key ctrl+s          press keys. key left x3 repeats.
+${MAC ? 'key cmd+s           press keys. This is a Mac: shortcuts use cmd, not ctrl. key left x3 repeats.' : 'key ctrl+s          press keys. key left x3 repeats.'}
 hold right 800      keep a key down for that many milliseconds
 scroll down 5       up, down, left or right. "at 12" scrolls that thing.
 drag 100,200 400,200
-open Notepad        open an app, a site or an address
+open ${MAC ? 'Notes  ' : 'Notepad'}        open an app, a site or an address
 search WhatsApp for Andrew
                     look for something with an app's or site's own search box. Works with any app, with sites like YouTube, with files (their own files) and with web.
 window close        close, minimize, maximize, left, right, or focus <title>
@@ -19,7 +20,7 @@ volume 40
 wait 0.5            only when something needs time
 zoom 100,80,400,300 see that part of the picture larger next turn
 whenever #3b82f6 click in 200,60,800,800 for 60s
-                    a reflex: the PC itself clicks anything of that colour in that area again and again, far faster than you can. Without an area it watches the window in front. Use it for games and repeated targets.
+                    a reflex: the ${PC} itself clicks anything of that colour in that area again and again, far faster than you can. Without an area it watches the window in front. Use it for games and repeated targets.
 say The total is 45 dollars
                     show words on screen. This is how you answer questions. Keep it under 20 words.
 point 14 this one   draw an arrow to something and label it. Also: circle 14, circle 100,80,60,40, tick 14, note 300,200 some words
@@ -34,7 +35,7 @@ HOW TO WORK
 - Do everything you are sure of in one reply. Finish with look if you need to see what happened, or done when it is all complete. Never write anything after look or done.
 - Use the numbers in the list when the thing is there. They are exact.
 - You may go on with things that your last action brings up, if you know what they are called: click 12, then fill "Subject" Lunch on Friday. I wait until they are there. Not sure of the names? Then look.
-- open waits until the app or page is there. Then look before you use it, unless all you need is to type into a fresh Notepad or similar.
+- open waits until the app or page is there. Then look before you use it, unless all you need is to type into a fresh ${MAC ? 'TextEdit' : 'Notepad'} or similar.
 - Do only what was asked, then stop. If you can see it already happened, do not do it again.
 - Use the app they name. Their messages, files, songs and mail are in apps, never on the web: "my messages in WhatsApp" means search WhatsApp. Search the web only for things anyone could find there. They may be working in one app and mean another: open it.
 - Copy names, numbers and amounts exactly as given. After filling in numbers, look and check them.
@@ -57,7 +58,7 @@ function listThings(els, map, max = 170) {
   const out = []; let texts = 0; for (const e of els) { if (out.length >= max) break; const c = map(e.x + e.w / 2, e.y + e.h / 2); if (!c) continue; if (e.r === 'text' && (!e.n || ++texts > 60)) continue; let s = `${e.i} ${ROLE[e.r] || e.r} ${e.n || ''}`.trimEnd(); if (e.v) s += ` = "${e.v}"`; const f = []; if (e.f) f.push('focused'); if (e.e) f.push(e.e); if (e.s === 1) f.push('on'); if (e.s === 0) f.push('off'); if (e.off) f.push('disabled'); if (f.length) s += ` (${f.join(', ')})`; out.push(`${s} @${c.x},${c.y}`); } return out.join('\n');
 }
 // Which apps are on this PC. The names of tools that come along with other programs are left out.
-const JUNK = /uninstall|help|read ?me|manual|documentation|release notes|website|web site|license|licence|administrative|odbc|iscsi|event viewer|component services|registry|print management|system (?:configuration|information)|character map|defragment|recovery|debuggable|x86|x64|sdk|developer (?:command|powershell)|speech recognition|magnifier|narrator|on-screen keyboard|voice access|live captions|steps recorder|wmi|resource monitor|performance monitor|task scheduler|disk cleanup|remote desktop|fax|dfrgui/i;
+const JUNK = /uninstall|help|read ?me|manual|documentation|release notes|website|web site|license|licence|administrative|odbc|iscsi|event viewer|component services|registry|print management|system (?:configuration|information)|character map|defragment|recovery|debuggable|x86|x64|sdk|developer (?:command|powershell)|speech recognition|magnifier|narrator|on-screen keyboard|voice access|live captions|steps recorder|wmi|resource monitor|performance monitor|task scheduler|disk cleanup|remote desktop|fax|dfrgui|audio midi|bluetooth file|boot ?camp|colorsync|colou?r meter|directory utility|migration assistant|voiceover|airport utility|ticket viewer|wireless diagnostics|archive utility|expansion slot|folder actions|feedback assistant|storage management|ios app installer|about this mac|screen sharing|system information|print cent|installer/i;
 function aboutPc(apps) { const n = [...new Set((apps || []).map((a) => a.n.replace(/[<>\n]/g, '').trim()).filter((x) => x && x.length < 40 && !JUNK.test(x)))].slice(0, 110); return n.length ? `\n\n<installed_apps>\n${n.join(', ')}\n</installed_apps>` : ''; }
 function turnText({ said, did, screen, note, custom, since, windows }) {
   const p = []; if (custom) p.push(`<preferences>\n${custom}\n</preferences>`); if (said) p.push(`<person>${said.replace(/[<>]/g, '')}</person>`); if (did && did.length) p.push(`<already_done>${did.join('; ')}</already_done>`); if (note) p.push(`<result>${note}</result>`);

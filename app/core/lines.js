@@ -1,6 +1,6 @@
 // The AI answers in short action lines. This reads them while they are still being written, so that each one runs the moment it is complete;
 // long text is typed as it arrives instead of waiting for the end of the line. It forgives untidy writing (numbering, brackets, remarks) as long as there is one clear meaning, and it never guesses.
-const { number } = require('./words'); const { combos } = require('./keys');
+const { number } = require('./words'); const { combos } = require('./keys'); const { MAC } = require('./os');
 const HEX = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i; const COLORS = { red: '#ff3b4e', green: '#30d158', blue: '#2f7bff', yellow: '#ffd60a', orange: '#ff9f0a', purple: '#af52ff', pink: '#ff5fa2', black: '#0b0b0f', white: '#ffffff', gray: '#8e8e93', grey: '#8e8e93', cyan: '#32d7ff', teal: '#1fc8b8', brown: '#a2845e' };
 const color = (s) => { if (!s) return null; const t = s.trim().toLowerCase(); if (COLORS[t]) return COLORS[t]; const m = t.match(HEX); return m ? '#' + m.slice(1).join('') : null; };
 const unesc = (s) => s.replace(/\\(n|t|\\)/g, (_, c) => (c === 'n' ? '\n' : c === 't' ? '\t' : '\\'));
@@ -37,8 +37,8 @@ function action(v, r, raw, s) {
   const bad = (why) => ({ op: 'bad', why, line: s.slice(0, 160) }); let a, w, t;
   switch (v) {
     case 'click': case 'doubleclick': case 'rightclick': case 'tripleclick': case 'middleclick': case 'hover': {
-      t = target(r, true); let rest = ''; if (t) { a = t.a; rest = t.rest.trim(); } else { w = r.match(/^(.*?)\s+(?:with|holding)\s+((?:ctrl|control|shift|alt)\b.*)$/i); a = named(w ? w[1] : r); if (w) rest = w[2]; } if (!a) return bad(v + ' needs a number or x,y'); if (v === 'hover') return { op: 'hover', at: a };
-      const k = rest.match(/^(?:with|holding|\+)?\s*((?:ctrl|control|shift|alt)(?:\s*\+\s*(?:ctrl|control|shift|alt))*)\b/i), n = rest.match(/^(?:[x×]\s*(\d)|(\d)\s*(?:x|times)|(twice))$/i); const c = { op: 'click', at: a, count: v === 'doubleclick' ? 2 : v === 'tripleclick' ? 3 : 1, button: v === 'rightclick' ? 'right' : v === 'middleclick' ? 'middle' : 'left', mods: k ? k[1].toLowerCase().replace(/\s+/g, '').replace(/control/g, 'ctrl') : '' };
+      t = target(r, true); let rest = ''; if (t) { a = t.a; rest = t.rest.trim(); } else { w = r.match(/^(.*?)\s+(?:with|holding)\s+((?:ctrl|control|shift|alt|cmd|command|option|opt)\b.*)$/i); a = named(w ? w[1] : r); if (w) rest = w[2]; } if (!a) return bad(v + ' needs a number or x,y'); if (v === 'hover') return { op: 'hover', at: a };
+      const k = rest.match(/^(?:with|holding|\+)?\s*((?:ctrl|control|shift|alt|cmd|command|option|opt)(?:\s*\+\s*(?:ctrl|control|shift|alt|cmd|command|option|opt))*)\b/i), n = rest.match(/^(?:[x×]\s*(\d)|(\d)\s*(?:x|times)|(twice))$/i); const c = { op: 'click', at: a, count: v === 'doubleclick' ? 2 : v === 'tripleclick' ? 3 : 1, button: v === 'rightclick' ? 'right' : v === 'middleclick' ? 'middle' : 'left', mods: k ? [...new Set(k[1].toLowerCase().replace(/\s+/g, '').split('+').map((x) => ({ control: 'ctrl', command: 'cmd', option: 'alt', opt: 'alt' }[x] || x)).map((x) => (x === 'cmd' && !MAC ? 'ctrl' : x)))].join('+') : '' };
       return n ? Array.from({ length: Math.max(1, n[3] ? 2 : +(n[1] || n[2])) }, () => ({ ...c })) : c; }
     case 'type': case 'write': return { op: 'type', text: unesc(raw) };
     case 'fill': t = target(raw); if (!t && (w = raw.match(/^\s*("[^"]+"|“[^”]+”)\s*(?:with\s+|:\s*)?([\s\S]*)$/))) t = { a: named(w[1]), rest: ' ' + w[2] }; if (!t) return bad('fill needs a field'); w = t.rest.replace(/^:(?=\s|$)/, '').replace(/^\s/, ''); return { op: 'fill', at: t.a, text: unesc(bare(w) ?? w) };

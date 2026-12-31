@@ -30,6 +30,8 @@ int main(int argc, char** argv) {
       std::istringstream in(line); std::string op; in >> op; if (op == "keys" || op == "hold") { int ms = 12; if (op == "hold") in >> ms; std::vector<std::string> k; std::string x; while (in >> x) k.push_back(x); press(k, ms); }
       else if (op == "wiggle") { CGEventRef e = CGEventCreate(nullptr); CGPoint p = CGEventGetLocation(e); CFRelease(e); for (int i = 0; i < 12; i++) { p.x += 6; p.y += i % 2 ? 4 : -4; CGEventRef m = CGEventCreateMouseEvent(src, kCGEventMouseMoved, p, kCGMouseButtonLeft); CGEventSetIntegerValueField(m, kCGMouseEventDeltaX, 6); send(m); usleep(8000); } }
       else if (op == "click") { double a, b; in >> a >> b; CGPoint p = CGPointMake(a, b); send(CGEventCreateMouseEvent(src, kCGEventMouseMoved, p, kCGMouseButtonLeft)); usleep(20000); send(CGEventCreateMouseEvent(src, kCGEventLeftMouseDown, p, kCGMouseButtonLeft)); usleep(20000); send(CGEventCreateMouseEvent(src, kCGEventLeftMouseUp, p, kCGMouseButtonLeft)); }
+      else if (op == "move") { double a, b; in >> a >> b; send(CGEventCreateMouseEvent(src, kCGEventMouseMoved, CGPointMake(a, b), kCGMouseButtonLeft)); usleep(20000); }
+      else if (op == "press") { CGEventRef e = CGEventCreate(nullptr); const CGPoint p = CGEventGetLocation(e); CFRelease(e); send(CGEventCreateMouseEvent(src, kCGEventLeftMouseDown, p, kCGMouseButtonLeft)); usleep(20000); send(CGEventCreateMouseEvent(src, kCGEventLeftMouseUp, p, kCGMouseButtonLeft)); }
       else if (op == "wheel") send(CGEventCreateScrollWheelEvent(src, kCGScrollEventUnitPixel, 1, -40));
       std::cout << "ok" << std::endl;
     }

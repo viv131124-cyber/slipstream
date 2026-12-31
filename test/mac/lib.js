@@ -5,7 +5,7 @@ const PERSON = path.join(tmp, 'person'); let built = false; function build() { i
 // The person at this Mac.
 class Person {
   async start() { build(); this.p = spawn(PERSON, [], { stdio: ['pipe', 'pipe', 'inherit'] }); this.w = []; let b = ''; this.p.stdout.on('data', (d) => { b += d; let i; while ((i = b.indexOf('\n')) >= 0) { b = b.slice(i + 1); const f = this.w.shift(); if (f) f(); } }); }
-  say(l) { return new Promise((ok) => { this.w.push(ok); this.p.stdin.write(l + '\n'); }); } keys(...k) { return this.say('keys ' + k.join(' ')); } hold(ms, ...k) { return this.say(`hold ${ms} ${k.join(' ')}`); } wiggle() { return this.say('wiggle'); } click(x, y) { return this.say(`click ${x} ${y}`); } wheel() { return this.say('wheel'); } stop() { try { this.p.kill(); } catch {} }
+  say(l) { return new Promise((ok) => { this.w.push(ok); this.p.stdin.write(l + '\n'); }); } keys(...k) { return this.say('keys ' + k.join(' ')); } hold(ms, ...k) { return this.say(`hold ${ms} ${k.join(' ')}`); } wiggle() { return this.say('wiggle'); } move(x, y) { return this.say(`move ${x} ${y}`); } press() { return this.say('press'); } click(x, y) { return this.say(`click ${x} ${y}`); } wheel() { return this.say('wheel'); } stop() { try { this.p.kill(); } catch {} }
   // Speaks into a file, with a voice of macOS.
   async voice(text, file, who = 'Samantha') { execFileSync('say', ['-v', who, '-o', file, '--data-format=LEI16@16000', '--file-format=WAVE', text]); }
 }
