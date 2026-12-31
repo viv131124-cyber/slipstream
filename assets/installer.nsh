@@ -16,6 +16,37 @@
   !macro customCheckAppRunning
     Call un.slipStop
   !macroend
+
+  ; The files go. A moment after a program has ended, or while a virus scanner looks at it, Windows may still refuse to delete it. The toolkit tries once and then leaves that file behind; here it is tried again for up to half a minute.
+  !macro customRemoveFiles
+    ${if} ${isUpdated}
+      ; only a newer installer asks for this, when one move was not possible: either everything goes or nothing, as the toolkit does it
+      CreateDirectory "$PLUGINSDIR\old-install"
+      Push ""
+      Call un.atomicRMDir
+      Pop $R0
+      ${if} $R0 != 0
+        DetailPrint "File is busy, aborting: $R0"
+        Push ""
+        Call un.restoreFiles
+        Pop $R0
+        Abort `Can't rename "$INSTDIR" to "$PLUGINSDIR\old-install".`
+      ${endIf}
+      SetOutPath $TEMP
+      RMDir /r $INSTDIR
+    ${else}
+      SetOutPath $TEMP
+      ${for} $R4 1 100
+        RMDir /r $INSTDIR
+        ${ifNot} ${FileExists} "$INSTDIR\*.*"
+        ${orIf} $EXEDIR == $INSTDIR ; started in its own folder, it cannot delete itself
+          ${exitFor}
+        ${endIf}
+        Sleep 300
+      ${next}
+      ClearErrors
+    ${endIf}
+  !macroend
 !endif
 
 !macro SLIP_LOOK UN

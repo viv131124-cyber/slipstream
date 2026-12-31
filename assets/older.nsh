@@ -100,9 +100,13 @@
     Push $R1
     Push $R2 ; 1: end them
     Push $R3 ; how often that has been tried
-    ${if} $installMode == "all"
-      Call ${UN}slipRights
-    ${endIf}
+    !if "${UN}" == "un."
+      Call un.slipRights ; a silent uninstaller comes past here before it knows whether it was there for everyone
+    !else
+      ${if} $installMode == "all"
+        Call slipRights
+      ${endIf}
+    !endif
     StrCpy $R2 0
     Call ${UN}slipCount
     ${if} $R0 > 0
@@ -192,7 +196,7 @@
         ${next}
         ${ifNot} ${FileExists} "$R1\Slipstream.exe"
           StrCpy $R2 1
-          ${for} $R4 1 20
+          ${for} $R4 1 60
             RMDir /r "$R1.going$R3"
             ${ifNot} ${FileExists} "$R1.going$R3\*.*"
               ${exitFor}
