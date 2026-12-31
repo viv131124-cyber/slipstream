@@ -21,6 +21,11 @@ class Voice {
   constructor(h) { this.h = h; this.slow = 1; this.clear(); this.typed = null; this.saidT = 0; }
   clear() { this.hist = []; this.fired = []; this.prefix = ''; this.spec = null; this.waitT = 0; this.lastText = ''; this.lastAt = 0; this.words = []; }
   full(t) { return (this.prefix + ' ' + t).trim(); }
+  // What the words mean. After "click Compose" the list of what is on the screen is made anew, and the same words are read once more: they still mean the click that has been done, not another one, even when the button is gone by now.
+  read(text) {
+    if (this.prefix) return { steps: [], rest: text, done: false }; const p = parse(text, this.h.ctx()), n = this.fired.length; if (!n || !this.then || this.fired.every((f, i) => p.steps[i] && sig(p.steps[i]) === f)) return p;
+    const q = parse(text, this.then); return this.fired.every((f, i) => q.steps[i] && sig(q.steps[i]) === f) ? q : p;
+  }
 
   on(e) {
     if (e.type === 'partial') this.partial(e); else if (e.type === 'pause') this.pause(e); else if (e.type === 'final') this.final(e); else if (e.type === 'commit') this.prefix = this.full(e.text);
@@ -33,7 +38,7 @@ class Voice {
   hush(s) { if (ARROW.test(s.combo || '') && !this.inPlay()) return { right: 200, left: 200, up: 170, down: 130 }[s.combo]; return s.pace === 'breath' ? 180 : 0; }
   meant(alt) { const m = SHORT[norm(alt || '').replace(/[^a-z]/g, '')]; return m && (!m.play || this.inPlay()) ? m : null; }
   partial(e) {
-    let text = e.text.trim(); const m = this.prefix || this.typed !== null ? null : this.meant(e.alt) || (count(text) === 1 && this.inPlay() ? this.meant(text) : null), two = m && (!m.weak || e.quiet >= 90) ? m.w : null; if (!text && !two) return; let p = this.prefix ? { steps: [], rest: text, done: false } : parse(text, this.h.ctx()); const first = p.steps.length === 1 && !p.rest ? p.steps[0] : null;
+    let text = e.text.trim(); const m = this.prefix || this.typed !== null ? null : this.meant(e.alt) || (count(text) === 1 && this.inPlay() ? this.meant(text) : null), two = m && (!m.weak || e.quiet >= 90) ? m.w : null; if (!text && !two) return; let p = this.read(text); const first = p.steps.length === 1 && !p.rest ? p.steps[0] : null;
     if (two) { const q = parse(two, this.h.ctx()); if (first && sig(first) === sig(q.steps[0])) e.sure = true; else if (!first && !p.steps.length && count(text) <= 1) { p = q; text = two; e.second = true; } } this.lastText = text; this.words = e.words; this.lastAt = e.at; this.saidT = this.h.now(); const prev = this.hist[this.hist.length - 1]; this.hist.push({ text, p, second: !!e.second, weak: m && !two && count(text) <= 1 && !p.steps.length ? m.w : null, sigs: p.steps.map(sig) }); if (this.hist.length > 8) this.hist.shift(); this.h.heard(this.full(text), false);
     if (this.spec && norm(this.spec) !== norm(this.full(text)) && e.silent < 60) { this.spec = null; this.h.drop(); }  // they carried on talking
     this.act(e, p, prev); /* "Open note" ... "pad": the gap inside a name is no reason to ask */ if (p.rest && e.quiet >= (/^(?:open|launch|start|close|go to|switch to)\s+\S+$/i.test(p.rest.trim()) ? 160 : 60) && count(p.rest) >= 2 && prev && norm(prev.text) === norm(text)) this.early(text);
@@ -49,7 +54,7 @@ class Voice {
       const same = prev && prev.sigs[i] === sig(s); let go; const q = Math.max(e.quiet, 0);
       const arrow = ARROW.test(s.combo || ''), lone = arrow && !s.words && n === 1, hush = last ? this.hush(s) : pair ? this.hush(p.steps[1]) : 0, then = p.steps[i + 1];
       if (e.end) go = true; else if (hush) go = q >= hush && same || q >= hush + 60; else if ((lone || s.op === 'control' && s.what === 'stop') && e.sure) go = true; else if (!last && arrow && !this.inPlay()) go = same && (then ? prev.sigs[i + 1] === sig(then) : norm(prev.p.rest).split(' ')[0] === norm(p.rest).split(' ')[0]);  /* what follows an arrow word has to be read the same way twice */ else if (!last) go = same && s.pace !== 'careful' || same && q >= 200; else if (s.pace === 'eager') go = same || q >= 50; else if (s.pace === 'normal') go = q >= 100 && same || q >= 140; else if (s.pace === 'whole') go = q >= WHOLE * this.slow; else go = q >= 240 && same;
-      if (s.partial) go = false; if (!go) return this.settle(e, p); this.fired.push(sig(s)); if (ARROW.test(s.combo || '')) this.arrowT = this.h.now(); this.h.fire(s, { text: e.text, at: e.at });
+      if (s.partial) go = false; if (!go) return this.settle(e, p); if (!this.fired.length) this.then = this.h.ctx(); this.fired.push(sig(s)); if (ARROW.test(s.combo || '')) this.arrowT = this.h.now(); this.h.fire(s, { text: e.text, at: e.at });
     }
     this.settle(e, p);
   }
@@ -72,7 +77,7 @@ class Voice {
   endType() { if (this.typed !== null) { this.typed = null; this.h.typeEnd(); } }
 
   pause(e) {
-    const h = this.hist[this.hist.length - 1]; if (h && (h.second || h.weak)) return; const text = (e.text || '').trim(); if (!text) return; const p = this.prefix ? { steps: [], rest: text, done: false } : parse(text, this.h.ctx());
+    const h = this.hist[this.hist.length - 1]; if (h && (h.second || h.weak)) return; const text = (e.text || '').trim(); if (!text) return; const p = this.read(text);
     if (p.rest || !p.done) this.early(text);
   }
   // How long a silence means "finished", given how the sentence sounds so far.
@@ -88,7 +93,7 @@ class Voice {
   }
   finishNow() { const t = this.spec; this.h.heard(t, true); this.h.release(t); this.h.consume(this.h.now() / 1000 + 1e6); this.clear(); }
   final(e) {
-    const h = this.hist[this.hist.length - 1]; const text = h && h.second ? h.text : h && h.weak && count(e.text || '') <= 1 ? h.weak : (e.text || '').trim(); if (text) { const p = this.prefix ? { steps: [], rest: text, done: false } : parse(text, this.h.ctx()); const ev = { text, words: e.words, at: Infinity, quiet: 999, silent: 999, end: true }; if (p.done) this.act(ev, p, { p, sigs: p.steps.map(sig) }); else { if (p.steps.length) this.act(ev, p, { p, sigs: p.steps.map(sig) }); const t = this.full(p.steps.length ? p.rest : text); if (!this.spec || norm(this.spec) !== norm(this.full(text))) { if (this.spec) this.h.drop(); this.h.think(t, { hold: false }); } this.h.heard(t, true); this.h.release(t); } }
+    const h = this.hist[this.hist.length - 1]; const text = h && h.second ? h.text : h && h.weak && count(e.text || '') <= 1 ? h.weak : (e.text || '').trim(); if (text) { const p = this.read(text); const ev = { text, words: e.words, at: Infinity, quiet: 999, silent: 999, end: true }; if (p.done) this.act(ev, p, { p, sigs: p.steps.map(sig) }); else { if (p.steps.length) this.act(ev, p, { p, sigs: p.steps.map(sig) }); const t = this.full(p.steps.length ? p.rest : text); if (!this.spec || norm(this.spec) !== norm(this.full(text))) { if (this.spec) this.h.drop(); this.h.think(t, { hold: false }); } this.h.heard(t, true); this.h.release(t); } }
     this.endType(); this.clear();
   }
 }
