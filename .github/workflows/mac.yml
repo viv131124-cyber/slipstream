@@ -35,10 +35,10 @@ jobs:
       - name: Get the disk image
         if: matrix.what != 'helper'
         run: |
-          mkdir -p setup; list=$(curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30")
-          read -r url size <<< "$(echo "$list" | python3 -c "import json,sys; a=[x for r in json.load(sys.stdin) if r['name']=='Test build' for x in r['assets'] if x['name']=='Slipstream.dmg'][0]; print(a['url'], a['size'])")"
-          curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -o setup/Slipstream.dmg "$url"
-          [ "$(stat -f %z setup/Slipstream.dmg)" = "$size" ] || { echo 'the download is not complete'; exit 1; }; echo "disk image: $size bytes"
+          mkdir -p setup; get() { list=$(curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30") || return 1
+            read -r url size <<< "$(echo "$list" | python3 -c "import json,sys; a=[x for r in json.load(sys.stdin) if r['name']=='Test build' for x in r['assets'] if x['name']=='Slipstream.dmg' and x['state']=='uploaded'][0]; print(a['url'], a['size'])" 2>/dev/null)"; [ -n "$url" ] || return 1
+            curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -o setup/Slipstream.dmg "$url" || return 1; [ "$(stat -f %z setup/Slipstream.dmg)" = "$size" ]; }
+          for i in $(seq 1 20); do get && break; [ $i = 20 ] && { echo 'the disk image could not be fetched'; exit 1; }; echo 'it is just being replaced, trying again'; sleep 15; done; echo "disk image: $(stat -f %z setup/Slipstream.dmg) bytes"
       - name: The disk image
         if: matrix.what == 'dmg'
         run: node test/mac/dmg.js setup/Slipstream.dmg
