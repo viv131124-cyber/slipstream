@@ -22,7 +22,7 @@ function makeOverlay() {
   overlay.on('close', (e) => { if (!quitting) e.preventDefault(); }); overlay.on('blur', () => { if (!taking) focusBar(false); }); lock(overlay); overlay.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') log('overlay:', e.message.slice(0, 300)); }); overlay.webContents.on('render-process-gone', () => { log('overlay restarted'); overlay.destroy(); makeOverlay().then(() => { owns(); if (engine && engine.on_) { const m = engine.mode; engine.end(); begin(m); } }); }); return overlay.loadURL('slip://app/overlay.html');
 }
 // In front of everything. On a Mac a program that has just been started is not always the active one, for example while macOS asks for a password: its window would then open behind the others.
-function toFront() { home.show(); if (MAC) { home.moveTop(); app.focus({ steal: true }); } home.focus(); firstLook(); }
+function toFront() { home.show(); if (MAC) { home.moveTop(); app.focus({ steal: true }); if (app.isPackaged) require('./move').arrived(); } home.focus(); firstLook(); }
 // macOS asks once more when a program really looks at the screen for the first time ("... is requesting to bypass the system private window picker"). Better while they are setting up than in the middle of the first request. This picture is the outermost corner, 2 pixels wide, and nobody gets it.
 let lookT = 0; function firstLook() {
   if (!MAC || BOX || !trust || !helperUp) return; if (!trust.see) { if (store.s.looked) store.set('looked', false); return; } if (store.s.looked || store.s.consent < CONSENT || (engine && engine.on_) || !home || home.isDestroyed() || !home.isVisible()) return;

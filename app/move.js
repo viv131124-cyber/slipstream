@@ -23,8 +23,10 @@ async function move({ here, to, olds, trash, run = sh, closing = close }) {
 }
 
 const dirs = () => (process.env.SLIP_APPS ? [process.env.SLIP_APPS] : ['/Applications', path.join(os.homedir(), 'Applications')]), DATA = path.join(os.tmpdir(), 'Slipstream-move');  /* a place of its own: an older one may be running on the real settings. SLIP_APPS: another folder, for tests */
+// The one that has just moved in says when its window is open. Until then the small window stays, so that there is always something to see.
+const WAIT = path.join(DATA, 'waits'), arrived = () => { try { fs.rmSync(WAIT, { force: true }); } catch {} };
 class Mover {
-  constructor(o) { Object.assign(this, o); this.here = bundleOf(process.execPath); this.s = null; this.win = null; }
+  constructor(o) { Object.assign(this, { most: 45000 }, o); this.here = bundleOf(process.execPath); this.s = null; this.win = null; }
   async open({ BrowserWindow, web, lock }) {
     this.s = { at: 'ask', ...(await offer(this.app.getVersion(), dirs())) }; this.log('from the disk:', this.s.does, this.s.was, this.s.to); const w = this.win = new BrowserWindow({ width: 460, height: 420, useContentSize: true, show: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, title: 'Slipstream', backgroundColor: '#0b0e24', titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 }, acceptFirstMouse: true, webPreferences: web });
     lock(w); w.on('closed', () => this.leave()); w.once('ready-to-show', () => this.front()); this.app.on('activate', () => this.front()); return w.loadURL('slip://app/move.html');
@@ -37,7 +39,9 @@ class Mover {
   async ask(t) {
     const s = this.s; if (t === 'state') return s; if (t === 'log') return this.lines.join('\n'); if (t === 'no') return void setTimeout(() => this.leave(), 20); if (t === 'show') { await this.shell.openPath(/^\/Volumes\//.test(this.here) ? path.dirname(this.here) : path.dirname(s.to)); return true; } if (t !== 'go' || s.at === 'busy') return s;
     this.tell({ at: 'busy' }); if (s.does !== 'open') { const t0 = Date.now(), r = await move({ here: this.here, to: s.to, olds: s.olds, trash: (p) => this.shell.trashItem(p) }); this.log(r.ok ? `moved in ${Date.now() - t0} ms` : `not moved: ${r.err}`); if (!r.ok) return this.tell({ at: 'failed', why: r.why, closed: r.closed }); }
-    if (!(await this.start(s.does === 'open' ? s.best : s.to))) return this.tell({ at: 'failed', why: 'start' }); this.tell({ at: 'done' }); setTimeout(() => this.leave(), 150); return s;
+    fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(WAIT, ''); if (!(await this.start(s.does === 'open' ? s.best : s.to))) return this.tell({ at: 'failed', why: 'start' });
+    for (const end = Date.now() + this.most; fs.existsSync(WAIT) && !this.gone; await sleep(50)) if (s.at === 'busy' && Date.now() > end) this.tell({ at: 'failed', why: 'start' });  /* it may still come */
+    this.tell({ at: 'done' }); setTimeout(() => this.leave(), 60); return s;
   }
 }
-module.exports = { needed, offer, close, move, Mover, DATA };
+module.exports = { needed, offer, close, move, Mover, DATA, arrived };

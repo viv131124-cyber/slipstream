@@ -16,7 +16,7 @@ jobs:
   test:
     name: ${{ matrix.what }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
