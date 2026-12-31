@@ -1,0 +1,65 @@
+// Opening apps and links, and handling windows.
+#pragma once
+#include "common.hpp"
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <propkey.h>
+#include <propvarutil.h>
+#include <dwmapi.h>
+#include <psapi.h>
+#include <endpointvolume.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <audiopolicy.h>
+
+struct App { std::string name, id; };
+// Everything in the Start menu, classic programs and Store apps alike.
+inline std::vector<App> listApps() {
+  std::vector<App> v; Com<IShellItem> f; if (FAILED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr, __uuidof(IShellItem), (void**)f.out()))) return v;
+  Com<IEnumShellItems> en; if (FAILED(f->BindToHandler(nullptr, BHID_EnumItems, __uuidof(IEnumShellItems), (void**)en.out()))) return v; IShellItem* it = nullptr;
+  while (en->Next(1, &it, nullptr) == S_OK) { LPWSTR n = nullptr, p = nullptr; if (SUCCEEDED(it->GetDisplayName(SIGDN_NORMALDISPLAY, &n)) && SUCCEEDED(it->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &p)) && n && p) v.push_back({u8(n), u8(p)}); if (n) CoTaskMemFree(n); if (p) CoTaskMemFree(p); it->Release(); }
+  return v;
+}
+// Lets the new window come to the front: Windows only allows this right after some input.
+inline void allowFront() { AllowSetForegroundWindow(ASFW_ANY); }
+inline std::string launchApp(const std::string& id) {
+  allowFront(); std::wstring w = L"shell:AppsFolder\\" + u16(id); SHELLEXECUTEINFOW s{}; s.cbSize = sizeof s; s.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC; s.lpFile = w.c_str(); s.nShow = SW_SHOWNORMAL; if (ShellExecuteExW(&s)) return ""; char b[48]; snprintf(b, 48, "could not start (error %lu)", GetLastError()); return b;
+}
+// Links and folders only. Files that run code are refused here: they go through the normal, visible route instead.
+inline std::string openTarget(const std::string& t) {
+  std::string l = t; std::transform(l.begin(), l.end(), l.begin(), ::tolower); bool link = l.rfind("http://", 0) == 0 || l.rfind("https://", 0) == 0 || l.rfind("mailto:", 0) == 0 || l.rfind("ms-settings:", 0) == 0 || l.rfind("spotify:", 0) == 0;
+  std::wstring w = u16(t); if (!link) { wchar_t ex[1024]; DWORD n = ExpandEnvironmentStringsW(w.c_str(), ex, 1024); if (n && n <= 1024) w = ex; if (w.size() > 1 && (w[0] == L'\\' || w[0] == L'/') && (w[1] == L'\\' || w[1] == L'/')) return "network paths are not opened directly"; DWORD a = GetFileAttributesW(w.c_str()); if (a == INVALID_FILE_ATTRIBUTES) return "not found";
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY)) { auto d = w.find_last_of(L'.'); std::wstring e = d == std::wstring::npos ? L"" : w.substr(d); for (auto& c : e) c = towlower(c); static const std::set<std::wstring> safe = {L".txt", L".pdf", L".doc", L".docx", L".xls", L".xlsx", L".ppt", L".pptx", L".png", L".jpg", L".jpeg", L".gif", L".webp", L".mp3", L".wav", L".mp4", L".mov", L".mkv", L".csv", L".md", L".rtf", L".html"}; if (!safe.count(e)) return "this file type can run code, so it is not opened directly"; } }
+  allowFront(); SHELLEXECUTEINFOW s{}; s.cbSize = sizeof s; s.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC; s.lpFile = w.c_str(); s.nShow = SW_SHOWNORMAL; if (ShellExecuteExW(&s)) return ""; char b[48]; snprintf(b, 48, "could not open (error %lu)", GetLastError()); return b;
+}
+
+struct Win { HWND h; std::string title, cls, exe; RECT r; bool min, max; DWORD pid; };
+inline std::string exeOf(DWORD pid) { std::string s; HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); if (p) { wchar_t b[MAX_PATH]; DWORD n = MAX_PATH; if (QueryFullProcessImageNameW(p, 0, b, &n)) { std::wstring w(b, n); auto k = w.find_last_of(L"\\"); s = u8(w.substr(k == std::wstring::npos ? 0 : k + 1).c_str()); } CloseHandle(p); } return s; }
+// A program that runs as administrator does not even let a normal one ask: being refused is the answer.
+inline bool isElevated(DWORD pid) { bool e = false; HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), t = nullptr; if (p) { if (OpenProcessToken(p, TOKEN_QUERY, &t)) { TOKEN_ELEVATION x{}; DWORD n = 0; if (GetTokenInformation(t, TokenElevation, &x, sizeof x, &n)) e = x.TokenIsElevated != 0; CloseHandle(t); } else e = GetLastError() == ERROR_ACCESS_DENIED; CloseHandle(p); } return e; }
+inline RECT frameOf(HWND h) { RECT r{}; if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)) || r.right <= r.left) GetWindowRect(h, &r); return r; }
+inline bool isAppWindow(HWND h) {
+  if (!IsWindowVisible(h) || isOwn(h)) return false; LONG ex = GetWindowLongW(h, GWL_EXSTYLE); if ((ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW)) return false; if (GetWindow(h, GW_OWNER) && !(ex & WS_EX_APPWINDOW)) return false; if (GetWindowTextLengthW(h) == 0) return false;
+  int cl = 0; if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cl, sizeof cl)) && cl) return false; wchar_t c[64] = L""; GetClassNameW(h, c, 64); return wcscmp(c, L"Progman") && wcscmp(c, L"WorkerW") && wcscmp(c, L"Shell_TrayWnd");
+}
+inline Win describe(HWND h) { Win w; w.h = h; wchar_t b[512] = L""; GetWindowTextW(h, b, 512); w.title = u8(b); GetClassNameW(h, b, 512); w.cls = u8(b); w.pid = 0; GetWindowThreadProcessId(h, &w.pid); w.exe = exeOf(w.pid); w.r = frameOf(h); w.min = IsIconic(h); w.max = IsZoomed(h); return w; }
+inline std::vector<Win> listWindows() { std::vector<Win> v; EnumWindows([](HWND h, LPARAM lp) -> BOOL { if (isAppWindow(h)) ((std::vector<Win>*)lp)->push_back(describe(h)); return TRUE; }, (LPARAM)&v); return v; }
+// The window the person is working in, looking through our own overlay.
+inline HWND frontWindow() { HWND h = GetForegroundWindow(); if (h && !isOwn(h) && IsWindowVisible(h)) return GetAncestor(h, GA_ROOT); struct S { HWND r; } s{nullptr}; EnumWindows([](HWND w, LPARAM lp) -> BOOL { if (isAppWindow(w) && !IsIconic(w)) { ((S*)lp)->r = w; return FALSE; } return TRUE; }, (LPARAM)&s); return s.r; }
+inline bool toFront(HWND h) {
+  if (!IsWindow(h)) return false; if (IsIconic(h)) ShowWindow(h, SW_RESTORE); if (GetForegroundWindow() == h) return true;
+  DWORD me = GetCurrentThreadId(), fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), th = GetWindowThreadProcessId(h, nullptr); bool a = fg && fg != me && AttachThreadInput(me, fg, TRUE), b = th && th != me && th != fg && AttachThreadInput(me, th, TRUE);
+  BringWindowToTop(h); SetForegroundWindow(h); if (a) AttachThreadInput(me, fg, FALSE); if (b) AttachThreadInput(me, th, FALSE);
+  if (GetForegroundWindow() != h) { INPUT i[2]{}; i[0].type = i[1].type = INPUT_KEYBOARD; i[0].ki.wVk = i[1].ki.wVk = VK_LMENU; i[1].ki.dwFlags = KEYEVENTF_KEYUP; i[0].ki.dwExtraInfo = i[1].ki.dwExtraInfo = SLIP_MAGIC; SendInput(1, &i[0], sizeof(INPUT)); SetForegroundWindow(h); SendInput(1, &i[1], sizeof(INPUT)); }  // Windows allows it while Alt is down
+  for (int k = 0; k < 20 && GetForegroundWindow() != h; k++) Sleep(5); return GetForegroundWindow() == h;
+}
+inline std::string windowDo(HWND h, const std::string& what, const RECT& work) {
+  if (!IsWindow(h)) return "no such window";
+  if (what == "close") { PostMessageW(h, WM_CLOSE, 0, 0); return ""; } if (what == "minimize" || what == "min") { ShowWindow(h, SW_MINIMIZE); return ""; } if (what == "maximize" || what == "max") { ShowWindow(h, SW_MAXIMIZE); return ""; } if (what == "restore") { ShowWindow(h, SW_RESTORE); return ""; } if (what == "focus") return toFront(h) ? "" : "Windows would not bring it to the front";
+  int w = work.right - work.left, hh = work.bottom - work.top; RECT t = work; if (what == "left") t.right = work.left + w / 2; else if (what == "right") t.left = work.left + w / 2; else if (what == "top") t.bottom = work.top + hh / 2; else if (what == "bottom") t.top = work.top + hh / 2; else return "unknown window action";
+  ShowWindow(h, SW_RESTORE); RECT o, f; GetWindowRect(h, &o); f = frameOf(h); SetWindowPos(h, nullptr, t.left - (f.left - o.left), t.top - (f.top - o.top), (t.right - t.left) + (f.left - o.left) + (o.right - f.right), (t.bottom - t.top) + (f.top - o.top) + (o.bottom - f.bottom), SWP_NOZORDER); return "";
+}
+inline bool volume(double* set, bool* mute, double& now, bool& muted) {
+  Com<IMMDeviceEnumerator> e; Com<IMMDevice> d; Com<IAudioEndpointVolume> v; if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)e.out())) || FAILED(e->GetDefaultAudioEndpoint(eRender, eConsole, d.out())) || FAILED(d->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)v.out()))) return false;
+  if (set) { v->SetMasterVolumeLevelScalar((float)std::max(0.0, std::min(1.0, *set)), nullptr); if (*set > 0) v->SetMute(FALSE, nullptr); } if (mute) v->SetMute(*mute, nullptr); float f = 0; BOOL m = FALSE; v->GetMasterVolumeLevelScalar(&f); v->GetMute(&m); now = f; muted = m; return true;
+}

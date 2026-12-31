@@ -1,0 +1,95 @@
+// Carries out actions, and keeps an up-to-date view of the screen ready so that nobody has to wait for one.
+const { listThings } = require('./prompt'); const { resolvePlace, findOnScreen } = require('./intents'); const { norm } = require('./words');
+const { CHAT } = require('./guard'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class Hands {
+  constructor(link, { size = [1280, 800], onCursor = () => {}, log = () => {} } = {}) {
+    this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.els0 = null;
+    link.on('change', () => { this.dirty = true; this.changeT = performance.now(); if (this.alive) { clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.look().catch(() => {}), 60); } });
+  }
+  async begin() { this.apps = (await this.link.request({ op: 'apps' }, 20000).catch(() => ({ apps: [] }))).apps || []; await this.refreshWindows(); }
+  async refreshWindows() { this.windows = (await this.link.request({ op: 'windows' }).catch(() => ({ wins: [] }))).wins || []; return this.windows; }
+  async watch(on) { if (this.watching === on) return; this.watching = on; await this.link.request({ op: 'watch', on }).catch(() => {}); }
+
+  // The current screen: a small picture plus the list of things on it. Reuses the last one when nothing has changed since.
+  // The picture and the name of the window are there at once. The list of a heavy page can take most of a second: whoever asks for the screen waits for it a little, not for all of it, and it is added as soon as it comes.
+  look(force) {
+    if (this.pending && !force) return this.arrived().then(() => this.look(true)); if (!force && this.view && !this.dirty) return this.listed(this.view); if (this.busyLook && !force) return this.busyLook.then((v) => this.listed(v)); this.dirty = false; const t = performance.now();
+    const p = (async () => {
+      const ui = this.scan(), shot = await this.link.request({ op: 'shot', w: this.size[0], h: this.size[1], q: 0.7 }); if (!shot.ok) throw new Error(shot.err || 'no picture'); const known = shot.title !== undefined, was = this.view || {}; if (known && (await this.follow(shot))) return this.look(true);
+      const v = { img: shot.img, w: shot.w, h: shot.h, k: shot.sw / shot.w, ox: shot.ox + shot.sx, oy: shot.oy + shot.sy, t: performance.now(), ms: Math.round(performance.now() - t), els: [], title: known ? shot.title : was.title, exe: known ? shot.exe : was.exe, hwnd: known ? shot.hwnd : was.hwnd, admin: known ? shot.admin : was.admin }; v.list = listThings([], () => null);
+      if (known && this.elsOf !== undefined && this.elsOf !== shot.hwnd) this.els = [];  /* what was in the last window is not in this one */
+      v.wait = ui.then(async (u) => {
+        v.wait = null; if (!u || !u.ok || (known && u.hwnd !== undefined && u.hwnd !== v.hwnd)) { if (this.view === v) this.dirty = true; return; } if (!known) { Object.assign(v, { title: u.title, exe: u.exe, hwnd: u.hwnd, admin: u.admin }); if (await this.follow(u)) { v.moved = true; return; } }
+        v.els = u.els; v.gen = u.gen; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) { this.els = u.els; this.elsOf = u.hwnd; } this.scanMs = u.ms;
+      }); this.view = v; return v;
+    })().finally(() => { if (this.busyLook === p) this.busyLook = null; }); this.busyLook = p; return p.then((v) => this.listed(v));
+  }
+  // Waits for the list for about as long as the last one took. One that takes far too long is not waited for: the picture says enough to go on with.
+  async listed(v) { if (v.wait) { const ms = this.scanMs === undefined ? 700 : this.scanMs > 600 ? 60 : Math.max(200, Math.min(450, this.scanMs * 1.3)); await Promise.race([v.wait, sleep(ms)]); } return v.moved ? this.look(true) : v; }
+  // One scan at a time, and at most one waiting: a heavy page would otherwise fall further and further behind.
+  scan() {
+    if (this.scanning) return this.nextScan || (this.nextScan = this.scanning.then(() => { this.nextScan = null; return this.scan(); }));
+    const p = this.link.request({ op: 'ui', max: 220, texts: true }, 6000).catch(() => null).finally(() => { if (this.scanning === p) this.scanning = null; }); this.scanning = p; return p;
+  }
+  // They went on working on another screen: go there too. A window that is on no screen at all changes nothing.
+  async follow(u) {
+    const q = this.screen; if (!q || !this.elsewhere || !(u.ww > 60)) return false; const cx = u.wx + u.ww / 2, cy = u.wy + u.wh / 2; if (cx >= q.x && cy >= q.y && cx <= q.x + q.w && cy <= q.y + q.h) return false;
+    const before = this.screenN; await this.elsewhere(cx, cy); return this.screenN !== before;
+  }
+  toPicture(v, x, y) { const px = Math.round((x - v.ox) / v.k), py = Math.round((y - v.oy) / v.k); return px >= 0 && py >= 0 && px < v.w && py < v.h ? { x: px, y: py } : null; }
+  toScreen(v, p) { return { x: Math.round(v.ox + p.x * v.k), y: Math.round(v.oy + p.y * v.k) }; }
+  thing(v, at) { if (!at) return null; if (at.name) { for (const n of new Set([at.name, at.name.replace(/\s*(?:\(.*\)|#.*|\/\/.*|[–—-]\s.*)$/, '')])) { const f = n && findOnScreen(n, v.els); if (f && f.sure) return f.el; } return null; } if (at.el) return v.els.find((e) => e.i === at.el) || null; const p = this.toScreen(v, at); let b = null; for (const e of v.els) if (p.x >= e.x && p.y >= e.y && p.x <= e.x + e.w && p.y <= e.y + e.h && (!b || e.w * e.h < b.w * b.h) && e.r !== 'document') b = e; return b; }
+  // What an action by place is about to touch. Where the list shows nothing, or has not come yet, Windows is asked about that one point: a click on "Delete" has to be noticed either way.
+  async whatIs(v, at) { const e = this.thing(v, at); if (e || !at || at.el || at.name || at.box) return e; const p = this.toScreen(v, at), r = await this.link.request({ op: 'at', x: p.x, y: p.y }, 900).catch(() => null); return r && r.ok && r.r ? { i: 0, r: r.r, n: r.n || '', e: r.e || '', x: r.x, y: r.y, w: r.w, h: r.h } : null; }
+  // Where to act, on the real screen. Things may have moved since the list was made, so ask again when that is likely.
+  async spot(v, at) { if (at.name) { const e = this.thing(v, at); if (!e) return null; at = { el: e.i }; } if (at.el) { const e = v.els.find((x) => x.i === at.el); if (!e) return null; if (performance.now() - v.t > 200 || this.changeT > v.t) { const w = await this.link.request({ op: 'where', i: e.i, gen: v.gen }, 600).catch(() => null); if (w && w.ok) return { x: Math.round(w.x + w.w / 2), y: Math.round(w.y + w.h / 2), e }; } return { x: Math.round(e.x + e.w / 2), y: Math.round(e.y + e.h / 2), e }; } return { ...this.toScreen(v, at), e: this.thing(v, at) }; }
+  missing(at) { return Object.assign(new Error(at.name ? `nothing on the screen is clearly called "${at.name}"; use its number from the list, or x,y` : 'there is no thing number ' + at.el), { known: true }); }
+  // In a chat, Enter sends: a new line inside a message has to be Shift+Enter, and sending is a separate step that is checked.
+  async write(text, cps) { const v = this.view; if (!text.includes('\n') || !v || !CHAT.test((v.title || '') + ' ' + (v.exe || ''))) return this.req({ op: 'type', text, cps }, 60000); const p = text.split('\n'); for (let i = 0; i < p.length; i++) { if (i) await this.req({ op: 'keys', combo: 'shift+enter', repeat: 1 }); if (p[i]) await this.req({ op: 'type', text: p[i], cps }, 60000); } return { ok: true }; }
+  lead() { return { deliberate: 420, balanced: 150, fast: 0 }[this.speed] ?? 0; }
+
+  async req(m, ms) { const r = await this.link.request(m, ms); if (!r.ok) { const e = new Error(r.err || 'failed'); e.known = true; throw e; } return r; }
+  async arrive(p, click) { const lead = this.lead(); this.onCursor({ x: p.x, y: p.y, ms: Math.max(lead, 110), click }); if (lead) await sleep(lead); }
+
+  // After opening something, whatever comes next (typing, keys, clicks by place) waits until it is really there.
+  opening() { const f = this.windows.find((w) => w.front); this.pending = { hwnd: f && f.hwnd, title: f && f.title, t: performance.now() }; }
+  async arrived(limit = 3000) {
+    const p = this.pending; this.pending = null; if (!p) return; const t = performance.now(); let seen = false;
+    while (performance.now() - t < 8000) { const f = (await this.refreshWindows()).find((w) => w.front); if (f && (f.hwnd !== p.hwnd || f.title !== p.title)) { seen = true; break; } if (performance.now() - p.t > limit) break; await sleep(30); }
+    await this.settle({ quiet: 90, after: seen ? 120 : 200, max: 1500, cells: 2 }); this.dirty = true;
+  }
+  // Windows silently ignores what a normal program presses in a window that runs as administrator. Say so instead of pretending it worked.
+  async outOfReach() {
+    if (!this.view || !this.view.admin || !this.link.hello || this.link.hello.admin) return; const u = await this.link.request({ op: 'front' }, 1500).catch(() => null); if (!u || !u.ok || !u.admin) return;  // they have moved on to another window since
+    throw Object.assign(new Error('that window runs as administrator, and Windows only lets an administrator control it. To use it there, close Slipstream and start it with “Run as administrator”'), { known: true });
+  }
+  // a: action from the AI or the instant layer. v: the view its numbers refer to.
+  async do(a, v = this.view) {
+    if (/^(?:click|hover|type|fill|keys|hold|scroll|drag|reflex)$/.test(a.op)) await this.outOfReach();
+    if (this.pending && /^(?:type|keys|fill|scroll|drag|hold)$/.test(a.op)) await this.arrived(); if (/^(?:open|launch|place)$/.test(a.op)) { if (this.pending && performance.now() - this.pending.t < 900) await this.arrived(900); else { this.pending = null; await this.refreshWindows(); } this.opening(); }
+    switch (a.op) {
+      case 'click': case 'hover': { const p = a.el ? { x: a.el.x + a.el.w / 2 | 0, y: a.el.y + a.el.h / 2 | 0 } : await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, a.op === 'click'); if (a.op === 'hover') return this.req({ op: 'move', x: p.x, y: p.y, ms: 0 }); return this.req({ op: 'click', x: p.x, y: p.y, button: a.button || 'left', count: a.count || 1, mods: a.mods || '', back: this.keepPointer && !a.stay }); }
+      case 'type': return this.write(a.text, { deliberate: 60, balanced: 180 }[this.speed] || 0);
+      case 'fill': { const p = await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, true); await this.req({ op: 'click', x: p.x, y: p.y, button: 'left', count: 1, mods: '' }); await sleep(25); await this.req({ op: 'keys', combo: 'ctrl+a', repeat: 1 }); if (!a.text) return this.req({ op: 'keys', combo: 'delete', repeat: 1 }); return this.write(a.text, 0); }
+      case 'keys': return this.req({ op: 'keys', combo: a.combo, repeat: a.repeat || 1 });
+      case 'hold': return this.req({ op: 'hold', combo: a.combo, ms: a.ms });
+      case 'scroll': { let p = a.at && v ? await this.spot(v, a.at) : null; if (!p && v && v.ow) p = v.ow; const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[a.dir]; if (p) this.onCursor({ x: p.x, y: p.y, ms: 110 }); return this.req({ op: 'scroll', ...(p ? { x: p.x, y: p.y } : {}), dx: d[0] * a.n, dy: d[1] * a.n, gap: 5 }); }
+      case 'drag': { const pts = []; for (const q of a.path) { const p = await this.spot(v, q); if (!p) throw Object.assign(new Error('a point of that drag is missing'), { known: true }); pts.push([p.x, p.y]); } let len = 0; for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); const ms = Math.min(1500, Math.max(90, len * (this.speed === 'fast' ? 0.35 : 0.9))); await this.arrive({ x: pts[0][0], y: pts[0][1] }); const last = pts[pts.length - 1]; this.onCursor({ x: last[0], y: last[1], ms, path: pts }); return this.req({ op: 'drag', path: pts, ms }, 9000); }
+      case 'open': return this.req({ op: 'open', target: a.url });
+      case 'launch': return this.req({ op: 'launch', app: a.app });
+      case 'place': { if (/^(?:https?|mailto|ms-settings|spotify):/i.test(a.what)) return this.req({ op: 'open', target: a.what }); const r = resolvePlace(a.what, { apps: this.apps }, 'app'); if (r && r.q >= 0.72) return r.kind === 'app' ? this.req({ op: 'launch', app: r.id }) : this.req({ op: 'open', target: r.url }); if (/^[\\/]{2}/.test(a.what)) throw Object.assign(new Error('addresses of other computers on the network are not opened directly'), { known: true }); if (/^[a-z]:[\\/]|^%/i.test(a.what)) return this.req({ op: 'open', target: a.what }); if (/^\S+\.\S{2,}$/.test(a.what)) return this.req({ op: 'open', target: 'https://' + a.what }); throw Object.assign(new Error(`could not find an app called ${a.what}`), { known: true }); }
+      case 'win': { let hwnd = a.hwnd; if (a.title) { const t = norm(a.title), w = (await this.refreshWindows()).find((x) => norm(x.title).includes(t) || norm(x.exe).startsWith(t)); if (!w) throw Object.assign(new Error('no window called ' + a.title), { known: true }); hwnd = w.hwnd; } return this.req({ op: 'win', what: { min: 'minimize', max: 'maximize' }[a.what] || a.what, ...(hwnd ? { hwnd } : {}) }); }
+      case 'volume': return this.req({ op: 'volume', ...(a.to !== undefined ? { to: a.to } : {}), ...(a.by !== undefined ? { by: a.by } : {}), ...(a.mute !== undefined ? { mute: a.mute } : {}) });
+      case 'wait': await sleep(a.ms); return { ok: true };
+      case 'reflex': { const m = a.rgb.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16)); const area = a.area && v ? [a.area[0] * v.k, a.area[1] * v.k, a.area[2] * v.k, a.area[3] * v.k].map(Math.round) : undefined; return this.req({ op: 'reflex', rgb: m, tol: a.tol, act: a.act, ms: a.secs * 1000, min: Math.round(36 * (v ? v.k * v.k : 1)), ...(area ? { area } : {}) }); }
+      default: throw Object.assign(new Error('unknown action ' + a.op), { known: true });
+    }
+  }
+  settle({ quiet = 90, max = 2500, after = 220, cells = 2 } = {}) { return this.link.request({ op: 'settle', quiet, max, after, cells }, max + 2000).catch(() => null); }
+  zoom(v, b) { return this.link.request({ op: 'shot', w: 1100, h: 800, q: 0.8, crop: b.map((n) => Math.round(n * v.k)) }).then((r) => (r.ok ? r.img : null)); }
+  cancel() { return this.link.request({ op: 'cancel' }).catch(() => {}); }
+  busy(on) { return this.link.request({ op: 'busy', on }).catch(() => {}); }
+  arm(on) { return this.link.request({ op: 'arm', on }).catch(() => {}); }
+}
+module.exports = { Hands, sleep };

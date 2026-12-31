@@ -1,0 +1,130 @@
+// Reads what is on screen through Windows UI Automation: names, roles and positions of buttons, fields, links and so on.
+// One cached query per window keeps this fast: every property arrives in a single cross-process call.
+#pragma once
+#include "common.hpp"
+#include <uiautomation.h>
+#include <map>
+#include <set>
+
+struct Elem { int id = 0; std::string role, name, value, extra; RECT r{}; bool enabled = true, focused = false, offscreen = false; bool canInvoke = false, canToggle = false, canValue = false, canSelect = false, canExpand = false; int state = -1; };
+
+inline const char* roleName(CONTROLTYPEID t) {
+  switch (t) {
+    case UIA_ButtonControlTypeId: return "button"; case UIA_HyperlinkControlTypeId: return "link"; case UIA_EditControlTypeId: return "field"; case UIA_DocumentControlTypeId: return "document";
+    case UIA_CheckBoxControlTypeId: return "checkbox"; case UIA_RadioButtonControlTypeId: return "radio"; case UIA_ComboBoxControlTypeId: return "dropdown"; case UIA_ListItemControlTypeId: return "item";
+    case UIA_MenuItemControlTypeId: return "menu"; case UIA_TabItemControlTypeId: return "tab"; case UIA_TreeItemControlTypeId: return "tree"; case UIA_SliderControlTypeId: return "slider"; case UIA_SpinnerControlTypeId: return "spinner";
+    case UIA_SplitButtonControlTypeId: return "splitbutton"; case UIA_DataItemControlTypeId: return "row"; case UIA_HeaderItemControlTypeId: return "header"; case UIA_ImageControlTypeId: return "image"; case UIA_TextControlTypeId: return "text";
+    case UIA_WindowControlTypeId: return "window"; case UIA_PaneControlTypeId: return "pane"; case UIA_GroupControlTypeId: return "group"; case UIA_ListControlTypeId: return "list"; case UIA_CustomControlTypeId: return "custom"; default: return "other"; }
+}
+
+struct Uia {
+  Com<IUIAutomation> a; Com<IUIAutomationCacheRequest> cr; Com<IUIAutomationCondition> cond, textCond; bool ok = false;
+  std::vector<IUIAutomationElement*> kept; std::vector<Elem> last; HWND lastWin = nullptr; double lastT = 0;
+
+  ~Uia() { drop(); }
+  struct Old { int gen; std::vector<IUIAutomationElement*> kept; std::vector<RECT> r; }; std::deque<Old> olds; int gen = 0;  // earlier lists: the AI may still be answering about them
+  std::vector<Elem> bar; std::vector<IUIAutomationElement*> barKept; HWND barWin = nullptr, barFor = nullptr; double barT = 0;  // the taskbar, as it was a moment ago
+  void dropBar() { for (auto* e : barKept) e->Release(); barKept.clear(); bar.clear(); }
+  void drop() { dropBar(); for (auto* e : kept) if (e) e->Release(); kept.clear(); for (auto& o : olds) for (auto* e : o.kept) if (e) e->Release(); olds.clear(); }
+  void shelve() { if (gen) { Old o; o.gen = gen; o.kept.swap(kept); for (auto& e : last) o.r.push_back(e.r); olds.push_back(std::move(o)); while (olds.size() > 3) { for (auto* e : olds.front().kept) if (e) e->Release(); olds.pop_front(); } } gen++; }
+
+  bool init() {
+    if (FAILED(CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)a.out())) && FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)a.out()))) return false;
+    Com<IUIAutomation2> a2; if (SUCCEEDED(a->QueryInterface(__uuidof(IUIAutomation2), (void**)a2.out()))) { a2->put_ConnectionTimeout(1500); a2->put_TransactionTimeout(1500); }  // one frozen app must not freeze us
+    if (FAILED(a->CreateCacheRequest(cr.out()))) return false;
+    for (PROPERTYID p : {UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_HasKeyboardFocusPropertyId, UIA_AutomationIdPropertyId, UIA_HelpTextPropertyId, UIA_IsPasswordPropertyId,
+                         UIA_ValueValuePropertyId, UIA_ToggleToggleStatePropertyId, UIA_SelectionItemIsSelectedPropertyId, UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_IsInvokePatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId, UIA_IsSelectionItemPatternAvailablePropertyId, UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_ValueIsReadOnlyPropertyId}) cr->AddProperty(p);
+    cr->put_AutomationElementMode(AutomationElementMode_Full);
+    ok = makeCond(cond, {UIA_ButtonControlTypeId, UIA_HyperlinkControlTypeId, UIA_EditControlTypeId, UIA_DocumentControlTypeId, UIA_CheckBoxControlTypeId, UIA_RadioButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId, UIA_TreeItemControlTypeId, UIA_SliderControlTypeId, UIA_SpinnerControlTypeId, UIA_SplitButtonControlTypeId, UIA_DataItemControlTypeId})
+      && makeCond(textCond, {UIA_TextControlTypeId, UIA_HeaderItemControlTypeId});
+    return ok;
+  }
+  bool makeCond(Com<IUIAutomationCondition>& out, std::initializer_list<long> types) {
+    std::vector<IUIAutomationCondition*> v; for (long t : types) { VARIANT x; VariantInit(&x); x.vt = VT_I4; x.lVal = t; IUIAutomationCondition* c = nullptr; if (SUCCEEDED(a->CreatePropertyCondition(UIA_ControlTypePropertyId, x, &c))) v.push_back(c); }
+    VARIANT f; VariantInit(&f); f.vt = VT_BOOL; f.boolVal = VARIANT_FALSE; Com<IUIAutomationCondition> any, on; HRESULT h = a->CreateOrConditionFromNativeArray(v.data(), (int)v.size(), any.out()); for (auto* c : v) c->Release();
+    if (FAILED(h) || FAILED(a->CreatePropertyCondition(UIA_IsOffscreenPropertyId, f, on.out()))) return false; return SUCCEEDED(a->CreateAndCondition(any.p, on.p, out.out()));
+  }
+  static std::string bs(VARIANT& v) { std::string s; if (v.vt == VT_BSTR && v.bstrVal) s = u8(v.bstrVal, (int)SysStringLen(v.bstrVal)); return s; }
+  static std::string clean(std::string s, size_t max) { std::string o; bool sp = false; for (char c : s) { if (c == '\n' || c == '\r' || c == '\t' || c == ' ') { sp = !o.empty(); continue; } if (sp) { o += ' '; sp = false; } o += c; } if (o.size() > max) { size_t n = max; while (n > 0 && (o[n] & 0xC0) == 0x80) n--; o.resize(n); o += "..."; } return o; }
+
+  bool read(IUIAutomationElement* e, Elem& o) {
+    CONTROLTYPEID ct = 0; e->get_CachedControlType(&ct); o.role = roleName(ct); RECT r{}; e->get_CachedBoundingRectangle(&r); if (r.right - r.left < 3 || r.bottom - r.top < 3) return false; o.r = r;
+    BSTR b = nullptr; if (SUCCEEDED(e->get_CachedName(&b)) && b) { o.name = clean(u8(b, (int)SysStringLen(b)), 90); SysFreeString(b); }
+    BOOL t = FALSE; e->get_CachedIsEnabled(&t); o.enabled = t; t = FALSE; e->get_CachedHasKeyboardFocus(&t); o.focused = t; BOOL pw = FALSE; e->get_CachedIsPassword(&pw);
+    auto flag = [&](PROPERTYID p) { VARIANT v; VariantInit(&v); bool y = SUCCEEDED(e->GetCachedPropertyValueEx(p, TRUE, &v)) && v.vt == VT_BOOL && v.boolVal; VariantClear(&v); return y; };
+    o.canInvoke = flag(UIA_IsInvokePatternAvailablePropertyId); o.canToggle = flag(UIA_IsTogglePatternAvailablePropertyId); o.canValue = flag(UIA_IsValuePatternAvailablePropertyId); o.canSelect = flag(UIA_IsSelectionItemPatternAvailablePropertyId); o.canExpand = flag(UIA_IsExpandCollapsePatternAvailablePropertyId);
+    VARIANT v; VariantInit(&v);
+    if (pw) o.extra = "password";  // never read what is in a password field
+    else if (o.canValue && SUCCEEDED(e->GetCachedPropertyValueEx(UIA_ValueValuePropertyId, TRUE, &v))) { std::string s = clean(bs(v), 80); if (s != o.name && !(o.role == "link")) o.value = s; } VariantClear(&v);
+    if (o.canToggle) { VariantInit(&v); if (SUCCEEDED(e->GetCachedPropertyValueEx(UIA_ToggleToggleStatePropertyId, TRUE, &v)) && v.vt == VT_I4) o.state = v.lVal; VariantClear(&v); }
+    if (o.canSelect && flag(UIA_SelectionItemIsSelectedPropertyId)) o.extra = "selected";
+    if (o.canExpand) { VariantInit(&v); if (SUCCEEDED(e->GetCachedPropertyValueEx(UIA_ExpandCollapseExpandCollapseStatePropertyId, TRUE, &v)) && v.vt == VT_I4 && v.lVal == ExpandCollapseState_Expanded) o.extra = o.extra.empty() ? "open" : o.extra + " open"; VariantClear(&v); }
+    if (o.name.empty()) { b = nullptr; if (SUCCEEDED(e->get_CachedHelpText(&b)) && b) { o.name = clean(u8(b, (int)SysStringLen(b)), 90); SysFreeString(b); } }
+    if (o.name.empty()) { b = nullptr; if (SUCCEEDED(e->get_CachedAutomationId(&b)) && b) { std::string s = clean(u8(b, (int)SysStringLen(b)), 40); if (!s.empty() && !isdigit((unsigned char)s[0])) o.name = "#" + s; SysFreeString(b); } }
+    return true;
+  }
+  void collect(IUIAutomationElement* root, IUIAutomationCondition* c, RECT clip, size_t max, bool text) {
+    Com<IUIAutomationElementArray> arr; if (!root || FAILED(root->FindAllBuildCache(TreeScope_Descendants, c, cr.p, arr.out())) || !arr) return; int n = 0; arr->get_Length(&n);
+    std::set<std::string> seen;
+    for (int i = 0; i < n && last.size() < max; i++) {
+      IUIAutomationElement* e = nullptr; if (FAILED(arr->GetElement(i, &e)) || !e) continue; Elem o;
+      if (read(e, o)) { RECT x; bool in = IntersectRect(&x, &o.r, &clip) && (x.right - x.left) >= 3 && (x.bottom - x.top) >= 3; bool dull = o.name.empty() && !o.canValue && !o.canToggle; std::string key = o.role + "|" + o.name + "|" + std::to_string(o.r.left / 4) + "," + std::to_string(o.r.top / 4);
+        if (in && !dull && !(text && o.name.size() < 2) && seen.insert(key).second) { o.r = x; o.id = (int)last.size() + 1; last.push_back(o); kept.push_back(e); continue; } }
+      e->Release();
+    }
+  }
+  // Everything usable in the front window, plus an open menu or popup if there is one, plus the taskbar.
+  const std::vector<Elem>& scan(HWND w, bool texts, size_t max) {
+    shelve(); last.clear(); lastWin = w; if (!ok) return last; std::vector<HWND> roots;
+    struct P { std::vector<HWND>* v; HWND main; DWORD pid; } p{&roots, w, 0}; if (w) GetWindowThreadProcessId(w, &p.pid);
+    EnumWindows([](HWND h, LPARAM lp) -> BOOL { P* q = (P*)lp; if (h == q->main || !IsWindowVisible(h) || isOwn(h)) return TRUE; wchar_t c[64] = L""; GetClassNameW(h, c, 64); DWORD pid = 0; GetWindowThreadProcessId(h, &pid); RECT r; GetWindowRect(h, &r); if (r.right - r.left < 8 || r.bottom - r.top < 8) return TRUE;
+      bool menu = !wcscmp(c, L"#32768") || wcsstr(c, L"Popup") || wcsstr(c, L"DropDown") || wcsstr(c, L"ComboLBox"); bool samePop = pid == q->pid && (GetWindowLongW(h, GWL_STYLE) & WS_POPUP) && !(GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT) && GetWindow(h, GW_OWNER) == q->main; if ((menu || samePop) && q->v->size() < 4) q->v->push_back(h); return TRUE; }, (LPARAM)&p);
+    // Menus and popups first: on a page with hundreds of things they would not fit in any more, and they are what matters now. The taskbar always gets a few places at the end.
+    const size_t room = max > 80 ? 40 : 0; auto read1 = [&](HWND h, size_t upTo, bool tx) { Com<IUIAutomationElement> el; if (FAILED(a->ElementFromHandle(h, el.out()))) return; RECT c; GetWindowRect(h, &c); collect(el.p, cond.p, c, upTo, false); if (tx) collect(el.p, textCond.p, c, upTo + 80, true); };
+    for (HWND h : roots) read1(h, max - room, texts); if (w) read1(w, max - room, texts);
+    HWND tb = FindWindowW(L"Shell_TrayWnd", nullptr); if (tb && tb != w && room && IsWindowVisible(tb)) {
+      if (barWin != tb || barFor != w || nowMs() - barT > 4000) { dropBar(); size_t from = last.size(); read1(tb, from + room, false); for (size_t i = from; i < last.size(); i++) { bar.push_back(last[i]); kept[i]->AddRef(); barKept.push_back(kept[i]); } barWin = tb; barFor = w; barT = nowMs(); }
+      else for (size_t i = 0; i < bar.size(); i++) { Elem o = bar[i]; o.id = (int)last.size() + 1; last.push_back(o); barKept[i]->AddRef(); kept.push_back(barKept[i]); } }
+    lastT = nowMs(); return last;
+  }
+  const Elem* byId(int id) const { return id >= 1 && id <= (int)last.size() ? &last[id - 1] : nullptr; }
+
+  // Current position of a remembered element: it may have scrolled since the list was made.
+  bool where(int g, int id, RECT& r) { IUIAutomationElement* e = nullptr; if (!g || g == gen) { if (id >= 1 && id <= (int)kept.size()) e = kept[id - 1]; } else for (auto& o : olds) if (o.gen == g && id >= 1 && id <= (int)o.kept.size()) e = o.kept[id - 1]; if (!e) return false; RECT n{}; if (FAILED(e->get_CurrentBoundingRectangle(&n))) return false; if (n.right - n.left < 2 || n.bottom - n.top < 2) return false; r = n; return true; }
+
+  // Text the person has selected, or the text of the focused field. Skips password fields.
+  std::string selection(bool whole) {
+    Com<IUIAutomationElement> f; if (!ok || FAILED(a->GetFocusedElement(f.out())) || !f) return ""; BOOL pw = FALSE; f->get_CurrentIsPassword(&pw); if (pw) return "";
+    Com<IUIAutomationTextPattern> tp; std::string out; if (SUCCEEDED(f->GetCurrentPatternAs(UIA_TextPatternId, __uuidof(IUIAutomationTextPattern), (void**)tp.out())) && tp) {
+      if (whole) { Com<IUIAutomationTextRange> r; if (SUCCEEDED(tp->get_DocumentRange(r.out())) && r) { BSTR b = nullptr; if (SUCCEEDED(r->GetText(6000, &b)) && b) { out = u8(b, (int)SysStringLen(b)); SysFreeString(b); } } }
+      else { Com<IUIAutomationTextRangeArray> ra; int n = 0; if (SUCCEEDED(tp->GetSelection(ra.out())) && ra) { ra->get_Length(&n); for (int i = 0; i < n; i++) { Com<IUIAutomationTextRange> r; BSTR b = nullptr; if (SUCCEEDED(ra->GetElement(i, r.out())) && r && SUCCEEDED(r->GetText(6000, &b)) && b) { out += u8(b, (int)SysStringLen(b)); SysFreeString(b); } } } } }
+    return out;
+  }
+  bool passwordAt(POINT p) { Com<IUIAutomationElement> f; if (!ok || FAILED(a->ElementFromPoint(p, f.out())) || !f) return false; BOOL pw = FALSE; f->get_CurrentIsPassword(&pw); return pw; }
+};
+
+// Is the keyboard in a password box? Typing is refused there. This has a reader of its own, so that typing never waits for a long scan of the screen to finish.
+struct Focus {
+  Com<IUIAutomation> a;
+  void init() { if (FAILED(CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)a.out()))) CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)a.out()); Com<IUIAutomation2> b; if (a && SUCCEEDED(a->QueryInterface(__uuidof(IUIAutomation2), (void**)b.out()))) { b->put_ConnectionTimeout(400); b->put_TransactionTimeout(400); } }
+  bool password() {
+    GUITHREADINFO g{}; g.cbSize = sizeof g; if (GetGUIThreadInfo(GetWindowThreadProcessId(GetForegroundWindow(), nullptr), &g) && g.hwndFocus) { wchar_t c[32] = L""; GetClassNameW(g.hwndFocus, c, 32); if (!_wcsicmp(c, L"Edit")) return (GetWindowLongW(g.hwndFocus, GWL_STYLE) & ES_PASSWORD) != 0; }  // classic boxes can be asked directly
+    for (int k = 0; a && k < 2; k++) { Com<IUIAutomationElement> f; if (FAILED(a->GetFocusedElement(f.out())) || !f) continue; BOOL pw = FALSE; if (SUCCEEDED(f->get_CurrentIsPassword(&pw))) return pw; } return false;
+  }
+  // What is at this point? The innermost thing there may only be the words on a button, so it looks at what is around it too.
+  bool at(POINT p, Elem& o) {
+    Com<IUIAutomationElement> e; if (!a || FAILED(a->ElementFromPoint(p, e.out())) || !e) return false; Com<IUIAutomationTreeWalker> w; a->get_ControlViewWalker(w.out()); IUIAutomationElement* c = e.p; c->AddRef(); bool got = false;
+    for (int k = 0; k < 6 && c; k++) {
+      CONTROLTYPEID t = 0; c->get_CurrentControlType(&t); std::string n; BSTR b = nullptr; if (SUCCEEDED(c->get_CurrentName(&b)) && b) { n = Uia::clean(u8(b, (int)SysStringLen(b)), 90); SysFreeString(b); }
+      bool acts = false; for (long x : {UIA_ButtonControlTypeId, UIA_HyperlinkControlTypeId, UIA_EditControlTypeId, UIA_CheckBoxControlTypeId, UIA_RadioButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId, UIA_TreeItemControlTypeId, UIA_SplitButtonControlTypeId, UIA_DataItemControlTypeId}) if (t == x) acts = true;
+      if (!got || acts) { o.role = roleName(t); if (!n.empty()) o.name = n; c->get_CurrentBoundingRectangle(&o.r); BOOL pw = FALSE; c->get_CurrentIsPassword(&pw); if (pw) o.extra = "password"; got = true; } if (acts) break;
+      IUIAutomationElement* up = nullptr; if (!w || FAILED(w->GetParentElement(c, &up))) up = nullptr; c->Release(); c = up;
+    }
+    if (c) c->Release(); return got;
+  }
+};
+
+inline std::string elemJson(const Elem& e) {
+  W w; w.k("i").v(e.id).k("r").v(e.role).k("n").v(e.name).k("x").v(e.r.left).k("y").v(e.r.top).k("w").v(e.r.right - e.r.left).k("h").v(e.r.bottom - e.r.top);
+  if (!e.value.empty()) w.k("v").v(e.value); if (!e.extra.empty()) w.k("e").v(e.extra); if (!e.enabled) w.k("off").v(true); if (e.focused) w.k("f").v(true); if (e.state >= 0) w.k("s").v(e.state); return w.done();
+}

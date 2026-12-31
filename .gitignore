@@ -1,0 +1,7 @@
+node_modules/
+.venv/
+dist/
+models/
+out/
+.DS_Store
+test/win/clips/

@@ -1,0 +1,6 @@
+// Cross-compiles the Windows helper on this Mac with zig's C++ compiler.
+const { spawnSync } = require('child_process'); const path = require('path'), fs = require('fs'); const root = path.join(__dirname, '..');
+const py = path.join(root, '.venv/bin/python'); const out = path.join(root, 'native/bin'); fs.mkdirSync(out, { recursive: true });
+const args = ['-m', 'ziglang', 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20', '-O2', '-DNDEBUG', '-s', '-static', '-Wall', '-Wno-missing-braces', '-Wno-unused-value', '-Wno-misleading-indentation', '-municode', path.join(__dirname, 'win/main.cpp'), path.join(__dirname, 'win/helper.rc'), '-o', path.join(out, 'slipstream-helper.exe'),
+  '-lole32', '-loleaut32', '-luuid', '-luser32', '-lgdi32', '-ldwmapi', '-ld3d11', '-ldxgi', '-lwindowscodecs', '-lwinmm', '-lshell32', '-lshlwapi', '-lpropsys', '-ladvapi32', '-luiautomationcore'];
+const t = Date.now(); const r = spawnSync(py, args.filter((a) => a !== '-municode'), { stdio: 'inherit' }); if (r.status) process.exit(r.status || 1); const f = path.join(out, 'slipstream-helper.exe'); console.log(`built ${path.relative(root, f)} ${(fs.statSync(f).size / 1024).toFixed(0)} KB in ${((Date.now() - t) / 1000).toFixed(1)} s`);

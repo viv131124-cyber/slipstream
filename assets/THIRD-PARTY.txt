@@ -1,0 +1,9 @@
+Slipstream is built with work by other people:
+
+- Speech recognition model: NVIDIA NeMo Parakeet TDT/transducer 110M (English), converted to ONNX for sherpa-onnx. CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+- sherpa-onnx, by the k2-fsa project. Apache License 2.0, https://github.com/k2-fsa/sherpa-onnx
+- ONNX Runtime, by Microsoft. MIT License, https://github.com/microsoft/onnxruntime
+- Silero VAD, by the Silero team. MIT License, https://github.com/snakers4/silero-vad
+- Inter typeface, by The Inter Project Authors. SIL Open Font License 1.1, https://github.com/rsms/inter
+- Electron and Chromium. MIT and other licenses, see LICENSES.chromium.html in the installation folder
+- Anthropic TypeScript SDK (MIT) and undici (MIT)

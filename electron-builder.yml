@@ -1,0 +1,34 @@
+appId: io.github.viv131124-cyber.slipstream
+productName: Slipstream
+copyright: Slipstream
+directories: { output: dist, buildResources: assets }
+npmRebuild: false
+electronLanguages: [en-US]
+files:
+  - app/**
+  - package.json
+  - "!**/node_modules/sherpa-onnx-darwin-*/**"
+  - "!**/node_modules/@fontsource-variable/**"
+  - "!**/node_modules/@anthropic-ai/sdk/src/**"
+  - "!**/*.{map,d.ts,d.mts,md,ts}"
+asarUnpack:
+  - "**/node_modules/sherpa-onnx-win-x64/**"
+extraResources:
+  - { from: native/bin/slipstream-helper.exe, to: native/bin/slipstream-helper.exe }
+  - { from: models/ear, to: models/ear }
+  - { from: assets, to: assets, filter: [icon.ico, icon.png, THIRD-PARTY.txt] }
+win:
+  target: [{ target: nsis, arch: [x64] }]
+  icon: assets/icon.ico
+  requestedExecutionLevel: asInvoker
+nsis:
+  oneClick: false
+  perMachine: false
+  packElevateHelper: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Slipstream
+  runAfterFinish: true
+  differentialPackage: false
+  artifactName: Slipstream-Setup.exe
+  include: assets/installer.nsh

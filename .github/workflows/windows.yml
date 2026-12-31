@@ -1,0 +1,62 @@
+# Runs Slipstream on real Windows. Everything runs at the same time, each part on its own machine: Windows Server on an ordinary processor (where the times count),
+# and Windows 11 as people have it at home. That one runs on an ARM processor, which has to translate our program, so it says what works and not how fast it is.
+name: windows
+# Started by hand only, so that uploading code costs nothing. `parts` picks the machines, for example [{"os":"windows-latest","what":"helper"}]; empty = everything.
+on:
+  workflow_dispatch:
+    inputs:
+      parts: { description: 'which parts, as JSON (empty = all)', required: false }
+      only: { description: part of a test name, required: false }
+      grid: { description: seconds for the click grid, default: '60' }
+permissions: { contents: write }  # only to be able to see the unpublished installer
+env: { GH_TOKEN: '${{ github.token }}', ONLY: '${{ inputs.only }}', GRID: "${{ inputs.grid || '60' }}", OUT: 'out' }
+jobs:
+  test:
+    name: ${{ matrix.what }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.parts || '[{"os":"windows-latest","what":"helper"},{"os":"windows-latest","what":"app-1"},{"os":"windows-latest","what":"app-2"},{"os":"windows-latest","what":"app-3"},{"os":"windows-latest","what":"installer"},{"os":"windows-latest","what":"everyone"},{"os":"windows-11-arm","what":"helper"},{"os":"windows-11-arm","what":"installer"}]') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: "${{ startsWith(matrix.what, 'app') && 'npm' || '' }}" }
+      - name: An ordinary screen size
+        shell: pwsh
+        run: ./test/win/screen.ps1
+      - name: Get the installer
+        if: matrix.what != 'helper'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force setup | Out-Null
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $asset = (Invoke-RestMethod -Headers $h "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" | ForEach-Object { $_ } | Where-Object name -eq 'Test build' | Select-Object -First 1).assets | Where-Object name -eq 'Slipstream-Setup.exe'
+          if (-not $asset) { throw 'the installer is not there' }
+          curl.exe -sSL --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o setup/Slipstream-Setup.exe $asset.url
+          if ((Get-Item setup/Slipstream-Setup.exe).Length -ne $asset.size) { throw 'the download is not complete' }
+          "installer: $($asset.size) bytes, $($asset.digest)"
+      - name: The hands and eyes on their own
+        if: matrix.what == 'helper'
+        run: node test/win/helper.js
+      - name: The installer
+        if: matrix.what == 'installer'
+        run: node test/win/installed.js setup/Slipstream-Setup.exe
+      - name: Installed for everyone
+        if: matrix.what == 'everyone'
+        run: node test/win/everyone.js setup/Slipstream-Setup.exe
+      - name: The whole app
+        if: startsWith(matrix.what, 'app')
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          Start-Process -Wait -FilePath (Resolve-Path setup/Slipstream-Setup.exe) -ArgumentList '/S'
+          $r = Get-ChildItem "$env:LOCALAPPDATA/Programs", $env:ProgramFiles -Directory -Filter slipstream* | Select-Object -First 1
+          if (-not $r) { throw 'Slipstream was not installed' }
+          New-Item -ItemType Directory -Force models | Out-Null
+          New-Item -ItemType Junction -Path models/ear -Target "$($r.FullName)/resources/models/ear" | Out-Null
+          npx electron test/win/app.js "$('${{ matrix.what }}'.Split('-')[1])/3"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }

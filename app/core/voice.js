@@ -1,0 +1,86 @@
+// Decides when to act on what is being said. Listener events in; actions, dictation and AI requests out.
+const { parse } = require('./intents'); const { norm } = require('./words');
+const sig = (s) => s.op + '|' + (s.combo || s.what || s.app || s.url || s.dir || (s.el && s.el.i) || s.to || s.by || s.mute || s.yes || '') + '|' + (s.repeat || 1);
+const count = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+const OPEN_END = /(?:\b(?:and|then|or|but|to|the|a|an|of|for|with|in|on|at|from|my|your|is|are|that|which|because|so|if|when|like|about|by|as|um+|uh+|called|named|saying|says|write|say|make|put|add)|,)$/i;
+
+// The second reading of a very short phrase (see carrier.js): what it means when it is one of these words and nothing else. The other spellings are how the word is often misheard on its own.
+const SHORT = {}; const heardAs = (w, l, play) => { for (const x of l.split(' ')) SHORT[x] = { w, play }; };
+heardAs('up', 'up'); heardAs('left', 'left lift lived laughed'); heardAs('down', 'down'); heardAs('right', 'right write'); heardAs('stop', 'stop stomp'); heardAs('undo', 'undo undue'); heardAs('redo', 'redo'); heardAs('down', 'don dont dumb dum dawn done', true); heardAs('right', 'ride rides rite', true); heardAs('left', 'lif lefty', true); heardAs('up', 'ub', true);
+const PLAYFUL = /\b(?:2048|snake|tetris|pac-?man|sokoban|maze|crossy|chess|slide show|slideshow|presenter view|games?)\b/i;
+const ARROW = /^(?:left|right|up|down)$/;
+
+class Voice {
+  // h: { ctx() , fire(step), typeStart(), typeMore(text), typeFix(back, text), typeEnd(), think(text, {hold}), release(text), drop(), consume(t), heard(text, final), now() }
+  constructor(h) { this.h = h; this.clear(); this.typed = null; this.saidT = 0; }
+  clear() { this.hist = []; this.fired = []; this.prefix = ''; this.spec = null; this.waitT = 0; this.lastText = ''; this.lastAt = 0; this.words = []; }
+  full(t) { return (this.prefix + ' ' + t).trim(); }
+
+  on(e) {
+    if (e.type === 'partial') this.partial(e); else if (e.type === 'pause') this.pause(e); else if (e.type === 'final') this.final(e); else if (e.type === 'commit') this.prefix = this.full(e.text);
+    else if (e.type === 'speech') { if (e.on) { if (!this.keep) this.clear(); this.keep = false; } else { this.hist = []; this.fired = []; } }
+  }
+  // Arrow words are quick once they are in use, or when what is in front is clearly moved with them.
+  inPlay() { return this.h.now() - (this.arrowT || -1e9) < 6000 || PLAYFUL.test(this.h.ctx().title || ''); }
+  // How much quiet it takes to be sure that was all. Outside a game "left" may be "left side ...", "down" "download", "right" "write ...", and "go back" is often "go back to ...";
+  // people leave up to about 160 ms between such words. 0 = no special rule.
+  hush(s) { if (ARROW.test(s.combo || '') && !this.inPlay()) return { right: 200, left: 200, up: 170, down: 130 }[s.combo]; return s.pace === 'breath' ? 180 : 0; }
+  short(alt) { const m = SHORT[norm(alt || '').replace(/[^a-z]/g, '')]; return m && (!m.play || this.inPlay()) ? m.w : null; }
+  partial(e) {
+    let text = e.text.trim(); const two = this.prefix || this.typed !== null ? null : this.short(e.alt); if (!text && !two) return; let p = this.prefix ? { steps: [], rest: text, done: false } : parse(text, this.h.ctx()); const first = p.steps.length === 1 && !p.rest ? p.steps[0] : null;
+    if (two) { const q = parse(two, this.h.ctx()); if (first && sig(first) === sig(q.steps[0])) e.sure = true; else if (!first && !p.steps.length && count(text) <= 1) { p = q; text = two; e.second = true; } } this.lastText = text; this.words = e.words; this.lastAt = e.at; this.saidT = this.h.now(); const prev = this.hist[this.hist.length - 1]; this.hist.push({ text, p, second: !!e.second, sigs: p.steps.map(sig) }); if (this.hist.length > 8) this.hist.shift(); this.h.heard(this.full(text), false);
+    if (this.spec && norm(this.spec) !== norm(this.full(text)) && e.silent < 60) { this.spec = null; this.h.drop(); }  // they carried on talking
+    this.act(e, p, prev); if (p.rest && e.quiet >= 60 && count(p.rest) >= 2 && prev && norm(prev.text) === norm(text)) this.early(text);
+  }
+  // Ask the AI early, at the first hint of a pause; its answer is held until we are sure they have finished.
+  early(text) { const t = this.full(text); if (this.spec && norm(this.spec) === norm(t)) return; if (this.spec) this.h.drop(); this.spec = t; this.h.think(t, { hold: true }); }
+  act(e, p, prev) {
+    const n = p.steps.length; let i = this.fired.length;
+    if (this.typed === null && this.fired.length && !n && !p.rest) return;
+    for (; i < n; i++) {
+      const s = p.steps[i], last = i === n - 1 && !p.rest; if (s.op === 'type') { this.dictate(s, e, prev && prev.p.steps[i], n > i + 1); if (n > i + 1 && e.quiet < 200 && !e.end) return; continue; }
+      const same = prev && prev.sigs[i] === sig(s); let go; const q = Math.max(e.quiet, 0);
+      const arrow = ARROW.test(s.combo || ''), lone = arrow && !s.words && n === 1, hush = last ? this.hush(s) : 0;
+      if (e.end) go = true; else if (hush) go = q >= hush && same || q >= hush + 60; else if ((lone || s.op === 'control' && s.what === 'stop') && e.sure) go = true; else if (!last && arrow && !this.inPlay()) go = same && prev.sigs[i + 1] === sig(p.steps[i + 1]);  /* "write it" can be heard as "right up" for a moment: a row of arrow words has to be read the same way twice */ else if (!last) go = same && s.pace !== 'careful' || same && q >= 200; else if (s.pace === 'eager') go = same || q >= 50; else if (s.pace === 'normal') go = q >= 100 && same || q >= 140; else go = q >= 240 && same;
+      if (s.partial) go = false; if (!go) return this.settle(e, p); this.fired.push(sig(s)); if (ARROW.test(s.combo || '')) this.arrowT = this.h.now(); this.h.fire(s, { text: e.text, at: e.at });
+    }
+    this.settle(e, p);
+  }
+  // Forget audio that has been acted on, at a point where that cannot cut a word in half.
+  settle(e, p) {
+    if (!this.fired.length || this.typed !== null) return; const all = this.fired.length >= p.steps.length; if (!all) return;
+    if (p.rest) { const k = e.words.length - count(p.rest); const w = e.words[k]; if (w && k > 0) { this.h.consume(Math.max(0, w.t - 0.06)); this.after = [...(this.after || []), ...this.fired].slice(-6); this.fired = []; this.hist = []; } }
+    else if (e.quiet >= 50 || e.end) { this.h.consume(e.at); this.fired = []; this.hist = []; this.lastText = ''; }
+  }
+  // "type ..." is written while it is being spoken: words count as settled once two readings agree and newer words follow them.
+  dictate(s, e, before, closing) {
+    const now = s.text, was = before && before.op === 'type' ? before.text : ''; if (this.typed === null) { if (!now || (!was && !e.end)) return; this.typed = ''; this.h.typeStart(); }
+    let stable = ''; if (e.end || closing || e.quiet > 180) stable = now; else { const a = now.split(/(?<=\s)/), b = was.split(/(?<=\s)/); let k = 0; while (k < a.length - 1 && k < b.length && a[k] === b[k]) k++; stable = a.slice(0, k).join(''); }
+    this.write(stable, e.end || closing || e.quiet > 180); if (e.end) this.endType();
+  }
+  write(want, fix) {
+    const have = this.typed; if (want === have) return; if (want.startsWith(have)) { this.h.typeMore(want.slice(have.length)); this.typed = want; return; } if (!fix) return;
+    let k = 0; while (k < have.length && k < want.length && have[k] === want[k]) k++; this.h.typeFix(have.length - k, want.slice(k)); this.typed = want;
+  }
+  endType() { if (this.typed !== null) { this.typed = null; this.h.typeEnd(); } }
+
+  pause(e) {
+    const h = this.hist[this.hist.length - 1]; if (h && h.second) return; const text = (e.text || '').trim(); if (!text) return; const p = this.prefix ? { steps: [], rest: text, done: false } : parse(text, this.h.ctx());
+    if (p.rest || !p.done) this.early(text);
+  }
+  // How long a silence means "finished", given how the sentence sounds so far.
+  patience(text) { const t = text.trim(); if (OPEN_END.test(t.replace(/[.\s]+$/, ''))) return 1100; if (/[.?!]$/.test(t)) return 330; return count(t) <= 2 ? 620 : 460; }
+  // Called often with the current silence, in ms: by the speech detector, and by the loudness of the sound. The detector sometimes loses a voice for a moment
+  // in the middle of a word, so a short silence only counts when the sound has gone quiet too.
+  tick(silent, quiet = silent) {
+    if (this.lastText && this.spec && silent >= this.patience(this.lastText)) { this.finishNow(); return true; }
+    if (this.lastText && silent >= 110 && !this.spec) { const h = this.hist[this.hist.length - 1]; if (h && !h.p.rest && h.p.steps.length) { const s = h.p.steps[h.p.steps.length - 1]; const hush = this.hush(s), need = s.op === 'type' ? 700 : s.pace === 'careful' ? 260 : Math.max(150, hush); if (silent >= need && (quiet >= (hush || 120) || silent >= need + 200)) { this.act({ text: this.lastText, words: this.words, at: this.lastAt + 0.3, quiet: silent, silent, end: silent >= Math.max(need, 300) || s.op !== 'type' }, h.p, h); return true; } } }
+    return false;
+  }
+  finishNow() { const t = this.spec; this.h.heard(t, true); this.h.release(t); this.h.consume(this.h.now() / 1000 + 1e6); this.clear(); }
+  final(e) {
+    const h = this.hist[this.hist.length - 1]; const text = h && h.second ? h.text : (e.text || '').trim(); if (text) { const p = this.prefix ? { steps: [], rest: text, done: false } : parse(text, this.h.ctx()); const ev = { text, words: e.words, at: Infinity, quiet: 999, silent: 999, end: true }; if (p.done) this.act(ev, p, { p, sigs: p.steps.map(sig) }); else { if (p.steps.length) this.act(ev, p, { p, sigs: p.steps.map(sig) }); const t = this.full(p.steps.length ? p.rest : text); if (!this.spec || norm(this.spec) !== norm(this.full(text))) { if (this.spec) this.h.drop(); this.h.think(t, { hold: false }); } this.h.heard(t, true); this.h.release(t); } }
+    this.endType(); this.clear();
+  }
+}
+module.exports = { Voice, sig };
