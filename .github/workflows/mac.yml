@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 24, cache: "${{ startsWith(matrix.what, 'app') && 'npm' || '' }}" }
+        with: { node-version: 24, cache: "${{ (startsWith(matrix.what, 'app') || matrix.what == 'lab') && 'npm' || '' }}" }
       - name: This Mac
         run: |
           sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysDataType | sed -n 1,30p; csrutil status || true; ls /Applications | tr '\n' ' '; echo
@@ -41,7 +41,7 @@ jobs:
         if: matrix.what == 'dmg'
         run: node test/mac/dmg.js setup/Slipstream.dmg
       - name: What the app itself needs
-        if: startsWith(matrix.what, 'app')
+        if: startsWith(matrix.what, 'app') || matrix.what == 'lab'
         run: |
           npm ci --no-audit --no-fund
           hdiutil attach setup/Slipstream.dmg -nobrowse -readonly -mountpoint /tmp/slip-disk >/dev/null; mkdir -p models; ditto /tmp/slip-disk/Slipstream.app/Contents/Resources/models/ear models/ear; hdiutil detach /tmp/slip-disk >/dev/null
@@ -49,6 +49,9 @@ jobs:
         if: startsWith(matrix.what, 'app')
         run: |
           part='${{ matrix.what }}'; npx electron test/mac/app.js "${part#app-}/3"
+      - name: Measuring
+        if: matrix.what == 'lab'
+        run: LAB=1 npx electron test/mac/app.js 1/1
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }

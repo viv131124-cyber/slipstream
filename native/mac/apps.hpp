@@ -22,6 +22,10 @@ inline std::atomic<pid_t> g_noted{0};
 inline pid_t activePid() {
   typedef OSStatus (*G)(ProcessSerialNumber*); typedef OSStatus (*P)(const ProcessSerialNumber*, pid_t*); static G g = (G)dlsym(RTLD_DEFAULT, "GetFrontProcess"); static P p = (P)dlsym(RTLD_DEFAULT, "GetProcessPID"); ProcessSerialNumber n{0, 0}; pid_t id = 0; if (g && p && g(&n) == noErr && p(&n, &id) == noErr && id > 0) return id; return g_noted;
 }
+// Which program gets what is typed? A panel, like Spotlight or our own typing bar, has the keyboard while another program stays in front.
+inline pid_t keyPid() {
+  typedef OSStatus (*G)(ProcessSerialNumber*, Boolean*); typedef OSStatus (*P)(const ProcessSerialNumber*, pid_t*); static G g = [] { void* f = dlsym(RTLD_DEFAULT, "SLPSGetKeyFocusProcess"); if (!f) if (void* h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)) f = dlsym(h, "SLPSGetKeyFocusProcess"); return (G)f; }(); static P p = (P)dlsym(RTLD_DEFAULT, "GetProcessPID"); ProcessSerialNumber n{0, 0}; Boolean b = false; pid_t id = 0; return g && p && g(&n, &b) == noErr && p(&n, &id) == noErr && id > 0 ? id : 0;
+}
 struct Win { uint32_t id = 0; pid_t pid = 0; std::string title, exe; RECT r; int layer = 0; double alpha = 1; bool on = true; };
 inline std::vector<Win> rawWindows(bool all = false) {  // from front to back
   std::vector<Win> v; CF<CFArrayRef> l(CGWindowListCopyWindowInfo((all ? kCGWindowListOptionAll : kCGWindowListOptionOnScreenOnly) | kCGWindowListExcludeDesktopElements, kCGNullWindowID)); if (!l) return v;
