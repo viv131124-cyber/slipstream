@@ -1,0 +1,7 @@
+# A window of another program that comes up at the wrong moment: a button all over it, and a box for text that takes the keyboard. Its title says what has happened to it.
+param([int]$X = 20, [int]$Y = 10, [int]$W = 900, [int]$H = 760, [switch]$Top)
+Add-Type -AssemblyName System.Windows.Forms; $script:n = 0
+$f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.SetBounds($X, $Y, $W, $H); $f.TopMost = [bool]$Top
+$b = New-Object Windows.Forms.Button; $b.Dock = 'Fill'; $b.Text = 'Accept and continue'; $t = New-Object Windows.Forms.TextBox; $t.Dock = 'Top'
+$say = { $f.Text = 'stray ' + $script:n + ' [' + $t.Text + ']' }; $b.Add_MouseDown({ $script:n++; & $say }); $t.Add_TextChanged($say); $f.Controls.Add($b); $f.Controls.Add($t); & $say
+$f.Add_Shown({ $f.Activate(); [void]$t.Focus() }); [void]$f.ShowDialog()

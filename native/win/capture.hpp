@@ -94,12 +94,20 @@ struct Sig {
       const uint8_t* p = &m.px[(size_t)y * m.stride + x * 4]; s.v[(gy * GW + gx) * 4 + k] = (uint8_t)((p[0] * 29 + p[1] * 150 + p[2] * 77) >> 8); }
     return s;
   }
-  // Number of cells that differ, and their bounding box in cells.
-  int diff(const Sig& o, RECT* box = nullptr) const {
-    if (v.size() != o.v.size()) return GW * GH; int n = 0; RECT b{GW, GH, 0, 0};
-    for (int i = 0; i < GW * GH; i++) { bool ch = false; for (int k = 0; k < 4; k++) if (abs(v[i * 4 + k] - o.v[i * 4 + k]) > 10) ch = true; if (ch) { n++; LONG x = i % GW, y = i / GW; b.left = std::min(b.left, x); b.top = std::min(b.top, y); b.right = std::max(b.right, x + 1); b.bottom = std::max(b.bottom, y + 1); } }
-    if (box) *box = b; return n;
+  // Calls `f` with every cell that differs. Returns how many there are.
+  template <class F> int each(const Sig& o, F f) const {
+    if (v.size() != o.v.size()) return GW * GH; int n = 0;
+    for (int i = 0; i < GW * GH; i++) { bool ch = false; for (int k = 0; k < 4; k++) if (abs(v[i * 4 + k] - o.v[i * 4 + k]) > 10) ch = true; if (ch) { n++; f(i); } } return n;
   }
+  // The same as a number, with the box around them in cells.
+  int diff(const Sig& o, RECT* box = nullptr) const { RECT b{GW, GH, 0, 0}; int n = each(o, [&](int i) { LONG x = i % GW, y = i / GW; b.left = std::min(b.left, x); b.top = std::min(b.top, y); b.right = std::max(b.right, x + 1); b.bottom = std::max(b.bottom, y + 1); }); if (box) *box = b; return n; }
+};
+// A video, an advert or a spinner never stops moving, and with one of them on the screen nothing would ever count as settled. So a place that keeps changing without a break is left out:
+// after half a second if it was moving before we did anything, later if it only began then, because that may be the sign that something is loading.
+struct Moving {
+  struct Cell { double since = 0, last = -1e12; int n = 0; }; std::vector<Cell> c = std::vector<Cell>(Sig::GW * Sig::GH);
+  void hit(int i, double t) { Cell& k = c[i]; if (t - k.last > 260) { k.since = t; k.n = 0; } k.last = t; k.n++; }
+  bool at(int i, double t, double acted) const { const Cell& k = c[i]; return k.n >= 6 && t - k.last < 260 && k.last - k.since >= (k.since < acted - 60 ? 500 : 1200); }
 };
 
 // Area-average downscale (keeps small text readable), BGRA -> BGR.

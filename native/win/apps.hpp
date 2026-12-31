@@ -77,6 +77,36 @@ inline bool toFront(HWND h) {
 }
 // What is typed must land in the window they work in, also right after the keyboard was with our own bar, the taskbar or nobody.
 inline void keysToFront() { HWND f = GetForegroundWindow(); if (f && !isOwn(f) && !isNobody(f)) return; HWND w = frontWindow(); if (w) toFront(w); }
+// A window that comes up between the look at the screen and the click must not get the click: it may well have a button of its own in that place.
+// So every picture and every list remembers which windows there were, from front to back, and right before a click the window that is there now is compared with them.
+struct Tops { int n = 0; HWND front = nullptr; std::vector<HWND> v; };
+inline std::mutex g_topsM; inline std::deque<Tops> g_tops; inline int g_topsN = 0;
+inline int noteTops(HWND front) {
+  Tops t; t.front = front; EnumWindows([](HWND h, LPARAM p) -> BOOL { if (IsWindowVisible(h) && !IsIconic(h)) ((Tops*)p)->v.push_back(h); return TRUE; }, (LPARAM)&t);
+  std::lock_guard<std::mutex> l(g_topsM); t.n = ++g_topsN; g_tops.push_back(std::move(t)); while (g_tops.size() > 120) g_tops.pop_front(); return g_topsN;
+}
+inline DWORD pidOf(HWND h) { DWORD p = 0; GetWindowThreadProcessId(h, &p); return p; }
+// Is it a part of that window: its own menu, list or dialog? A second window of the same program is another window. Apps from the Store live in a frame that belongs to another program.
+inline bool belongs(HWND h, HWND to) {
+  if (h == to) return true; for (HWND o = GetWindow(h, GW_OWNER); o; o = GetWindow(o, GW_OWNER)) if (o == to || GetAncestor(o, GA_ROOT) == to) return true; if (isStart(h) && isStart(to)) return true;
+  struct S { DWORD p; bool y; } s{pidOf(h), false}; if (s.p != pidOf(to)) { EnumChildWindows(to, [](HWND k, LPARAM l) -> BOOL { S* q = (S*)l; if (pidOf(k) != q->p) return TRUE; q->y = true; return FALSE; }, (LPARAM)&s); if (!s.y) return false; } return !isAppWindow(h);
+}
+// The window that would get a click at this place now, if it is not one that was there when they looked. `meant`: the window the click is for, to be brought back to the front.
+inline HWND inTheWay(int n, POINT p, HWND& meant) {
+  meant = nullptr; if (n <= 0) return nullptr; HWND now = WindowFromPoint(p); if (now) now = GetAncestor(now, GA_ROOT); if (!now) return nullptr; Tops t; { std::lock_guard<std::mutex> l(g_topsM); for (auto& x : g_tops) if (x.n == n) { t = x; break; } } if (!t.n) return nullptr;
+  const bool own = isOwn(now); if (own && (GetWindowLongW(now, GWL_EXSTYLE) & WS_EX_TOPMOST)) return nullptr;  // our drawings let clicks through; our big window does not
+  auto here = [&](HWND h) { RECT r; return h && IsWindow(h) && IsWindowVisible(h) && !IsIconic(h) && GetWindowRect(h, &r) && PtInRect(&r, p); };
+  if (here(t.front)) { if (belongs(now, t.front)) return nullptr; if (!own) for (HWND h : t.v) { if (h == t.front) break; if (h == now) return nullptr; } meant = t.front; return now; }  // what was above it before may stay: the taskbar, or a small window that is always on top
+  if (!own) { for (HWND h : t.v) if (h == now || (pidOf(h) == pidOf(now) && !isAppWindow(now))) return nullptr; } for (HWND h : t.v) if (!isOwn(h) && isAppWindow(h) && here(h)) { meant = h; break; } return now;
+}
+// Clears the way for a click. Says what is in it if that did not work.
+inline std::string clearWay(int n, POINT p) {
+  HWND meant, over = inTheWay(n, p, meant); if (!over) return ""; if (meant && toFront(meant)) for (int k = 0; k < 30 && (over = inTheWay(n, p, meant)) && !stopped(); k++) waitMs(5); if (stopped()) return "cancelled"; return over ? "covered: " + describe(over).title : "";
+}
+// Text and keys for the window that was clicked into. Another one may have come up since; right after a click it can take a moment until the right one has the keyboard.
+inline bool elsewhere(HWND must) {
+  if (!must) return false; for (int k = 0; k < 60 && !stopped(); k++) { HWND f = GetForegroundWindow(); if (f) f = GetAncestor(f, GA_ROOT); if (f && (f == must || pidOf(f) == pidOf(must) || belongs(f, must))) return false; waitMs(5); } return !stopped();
+}
 // A program that was just started does not always get the keyboard: Windows may only let it blink in the taskbar, and an open Start menu stays on top of it.
 // Call before() first; after() then brings the new window to the front if that has not happened by itself, unless they went to another window meanwhile.
 struct Follow {
