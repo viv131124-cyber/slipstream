@@ -20,6 +20,22 @@ New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force -ErrorAct
 # The same for the browser that the tests use: no welcome page, no questions, nothing that opens by itself.
 $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; New-Item -Path $edge -Force -ErrorAction SilentlyContinue | Out-Null
 foreach ($v in @{ HideFirstRunExperience = 1; DefaultBrowserSettingEnabled = 0; DefaultBrowserSettingsCampaignEnabled = 0; StartupBoostEnabled = 0; BackgroundModeEnabled = 0; ShowRecommendationsEnabled = 0; SpotlightExperiencesAndRecommendationsEnabled = 0; BrowserSignin = 0; SyncDisabled = 1; PromotionalTabsEnabled = 0; AutoImportAtFirstRun = 4 }.GetEnumerator()) { Set-ItemProperty -Path $edge -Name $v.Key -Value $v.Value -Type DWord -ErrorAction SilentlyContinue }
+# A few minutes after the start, something on these machines wants to use Linux, and a black window asking to install it comes to the front in the middle of a test. This notes who it was and shows nothing instead.
+$vbs = 'C:\wsl-asked.vbs'; Set-Content -Path $vbs -Encoding ASCII -Value @'
+On Error Resume Next
+Dim svc, f, p, q, x, pid, k, a, line : Set svc = GetObject("winmgmts:\\.\root\cimv2") : Set f = CreateObject("Scripting.FileSystemObject").OpenTextFile("C:\wsl-asked.txt", 8, True)
+For Each a In WScript.Arguments : line = line & " " & a : Next
+f.WriteLine Now & line
+For Each p In svc.ExecQuery("Select * from Win32_Process where Name='wscript.exe'")
+  pid = p.ParentProcessId
+  For k = 1 To 5
+    Set q = Nothing : For Each x In svc.ExecQuery("Select * from Win32_Process where ProcessId=" & pid) : Set q = x : Next
+    If q Is Nothing Then Exit For
+    f.WriteLine "   started by " & q.Name & " | " & q.CommandLine : pid = q.ParentProcessId
+  Next
+Next
+'@
+$ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'; New-Item -Path $ifeo -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty -Path $ifeo -Name Debugger -Value "wscript.exe //B $vbs" -ErrorAction SilentlyContinue
 for ($i = 0; $i -lt 6; $i++) { $p = Get-Process WWAHost -ErrorAction SilentlyContinue; if (-not $p) { break }; "closing the first-run page of a new PC"; $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
 "before: $([Disp]::Now())"
 [Disp]::Set($W, $H)

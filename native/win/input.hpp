@@ -53,10 +53,6 @@ inline void letGo() {
   static bool stuck = false; auto held = [] { for (int k : {VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN}) if (GetAsyncKeyState(k) & 0x8000) return true; return false; };
   if (!held()) { stuck = false; return; } if (stuck) return; double t = nowMs(); while (held() && !stopped()) { if (nowMs() - t > 600) { stuck = true; return; } waitMs(4); }
 }
-inline std::string pressKeys(const std::string& combo, int repeat) {
-  for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; }
-  for (int r = 0; r < std::max(1, std::min(100, repeat)); r++) { if (stopped()) return "cancelled"; { Held h(combo); } if (r + 1 < repeat) waitMs(8); } return "";
-}
 // The box the letters go to: the window that has the keyboard, what kind it is, and the keyboard layout that is on there.
 struct Box { HWND h = nullptr; std::wstring kind, top; HKL keys = nullptr; };
 inline Box boxNow() {
@@ -107,6 +103,11 @@ inline std::string typeText(const std::string& t, double cps, const Box& b) {
     if (++n >= 12 && !(c >= 0xD800 && c < 0xDC00)) { flush(); n = 0; waitMs(1.5); }
   }
   flush(); return "";
+}
+// Ctrl has to stay down until the program has got to the other key: the new Notepad looks it up late, and Ctrl+A would only write an "a" there.
+inline std::string pressKeys(const std::string& combo, int repeat) {
+  for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; } double hold = -1;
+  for (int r = 0; r < std::max(1, std::min(100, repeat)); r++) { if (stopped()) return "cancelled"; { Held h(combo); if (h.k.size() > 1) { if (hold < 0) { Box b = boxNow(); hold = takesBursts(b) && !isNewNotepad(b) ? 8 : 26; } waitMs(hold); } } if (r + 1 < repeat) waitMs(8); } return "";
 }
 // The Notepad of Windows 11 opens with whatever was in it the last time. Something new belongs on a page of its own, not in the middle of an old note.
 inline void newPage() {

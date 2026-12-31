@@ -66,6 +66,10 @@ jobs:
         if: startsWith(matrix.what, 'app')
         shell: pwsh
         run: npx electron test/win/app.js "$('${{ matrix.what }}'.Split('-')[1])/3"
+      - name: Who wanted Linux
+        if: always()
+        shell: pwsh
+        run: if (Test-Path C:\wsl-asked.txt) { Get-Content C:\wsl-asked.txt } else { 'nobody' }
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }

@@ -123,12 +123,12 @@ static Focus g_focus;
 // --- hands
 static void actRun(Json& j) {
   const std::string& op = j["op"].str(); int id = j["id"].i(); std::string err; double t0 = nowMs(); W w; w.k("ok").v(true);
-  bool asks = op == "windows" || op == "typed" || op == "own" || op == "pointer" || op == "front" || op == "boost" || op == "at"; if (!asks && stopped()) return fail(id, "cancelled"); if (!asks) beforeAct(); if (op == "type" || op == "keys" || op == "click" || op == "scroll" || op == "drag") letGo(); if (op == "type" || op == "keys" || op == "hold") keysToFront();
+  bool asks = op == "windows" || op == "typed" || op == "own" || op == "pointer" || op == "front" || op == "boost" || op == "at" || op == "bar"; if (!asks && stopped()) return fail(id, "cancelled"); if (!asks) beforeAct(); if (op == "type" || op == "keys" || op == "click" || op == "scroll" || op == "drag") letGo(); if (op == "type" || op == "keys" || op == "hold") keysToFront();
   double ms = j["ms"].num(0); int x = j["x"].i(), y = j["y"].i();
   if (op == "move") { if (!glide(x, y, ms)) err = "cancelled"; }
   else if (op == "click") {
     const bool into = j["into"].yes(); Com<IUIAutomationElement> had; if (into && g_focus.a) g_focus.a->GetFocusedElement(had.out());  /* `into`: the click is meant for a text box, so say whether the keyboard has gone there */
-    POINT was; GetCursorPos(&was); if (!glide(x, y, ms)) err = "cancelled"; else { Btn b = button(j["button"].str()); int n = std::max(1, std::min(3, j["count"].i(1))); { Held h(j["mods"].str()); if (!h.ok) err = "unknown key: " + h.bad; else for (int k = 0; k < n; k++) { if (k) waitMs(24); sendMouse(b.down, 0, 0); waitMs(j["hold"].num(6)); sendMouse(b.up, 0, 0); } } if (err.empty() && into) { int in = g_focus.entered(had.p, {x, y}, 350); if (in >= 0) w.k("in").v(in == 1); } if (err.empty() && j["back"].yes()) { waitMs(16); moveTo(was.x, was.y); } }
+    POINT was; GetCursorPos(&was); if (!glide(x, y, ms)) err = "cancelled"; else { Btn b = button(j["button"].str()); int n = std::max(1, std::min(3, j["count"].i(1))); { Held h(j["mods"].str()); if (!h.ok) err = "unknown key: " + h.bad; else for (int k = 0; k < n; k++) { if (k) waitMs(24); sendMouse(b.down, 0, 0); waitMs(j["hold"].num(6)); sendMouse(b.up, 0, 0); } if (!h.k.empty()) waitMs(12); } if (err.empty() && into) { int in = g_focus.entered(had.p, {x, y}, 350); if (in >= 0) w.k("in").v(in == 1); } if (err.empty() && j["back"].yes()) { waitMs(16); moveTo(was.x, was.y); } }
   } else if (op == "down" || op == "up") { if (j.has("x") && !glide(x, y, ms)) err = "cancelled"; else { Btn b = button(j["button"].str()); sendMouse(op == "down" ? b.down : b.up, 0, 0); } }
   else if (op == "drag") {
     auto& p = j["path"].a; if (p.size() < 2) err = "a drag needs at least two points"; else if (!glide(p[0].at(0).i(), p[0].at(1).i(), std::min(ms, 80.0))) err = "cancelled"; else { Btn b = button(j["button"].str()); Held h(j["mods"].str()); sendMouse(b.down, 0, 0); waitMs(24); double tot = 0; std::vector<double> d{0}; for (size_t i = 1; i < p.size(); i++) { tot += std::hypot(p[i].at(0).num() - p[i - 1].at(0).num(), p[i].at(1).num() - p[i - 1].at(1).num()); d.push_back(tot); }
@@ -150,6 +150,7 @@ static void actRun(Json& j) {
   else if (op == "at") { Elem e; if (g_focus.at({x, y}, e)) { w.k("r").v(e.role).k("n").v(e.name).k("x").v(e.r.left).k("y").v(e.r.top).k("w").v(e.r.right - e.r.left).k("h").v(e.r.bottom - e.r.top); if (!e.extra.empty()) w.k("e").v(e.extra); } else err = "nothing there"; }
   else if (op == "boost") { for (auto& x : j["pids"].a) { HANDLE p = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)x.i()); if (p) { fullSpeed(p, j["on"].yes()); CloseHandle(p); } } }
   else if (op == "pointer") { POINT p; GetCursorPos(&p); w.k("x").v(p.x).k("y").v(p.y); }
+  else if (op == "bar") { HWND h = (HWND)(intptr_t)(long long)j["hwnd"].num(); if (j["take"].yes() && isOwn(h)) toFront(h); w.k("front").v(GetForegroundWindow() == h); }  // does our own typing bar really have the keyboard? Windows does not always hand it over to a program that asks for it
   else if (op == "own") { int i = 0; for (auto& s : g_ownWindows) s = nullptr; for (auto& h : j["hwnds"].a) if (i < 16) g_ownWindows[i++] = (HWND)(intptr_t)(long long)h.num(); }
   else err = "unknown action: " + op;
   if (!err.empty()) return fail(id, err); w.k("ms").v(nowMs() - t0); reply(id, w);

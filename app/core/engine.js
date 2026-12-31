@@ -8,8 +8,8 @@ const POINT = /^\W*(?:(?:please|now|and|then|can you|could you)\s+)*(?:(?:double
 
 class Engine extends EventEmitter {
   constructor({ hands, brain, ui, settings = {}, log = () => {}, listen = {} }) {
-    super(); Object.assign(this, { hands, brain, ui, settings, log, listen }); this.on_ = false; this.mode = null; this.cand = null; this.gen = 0; this.run = null; this.did = []; this.fast = Promise.resolve(); this.asking = null; this.lastSaid = ''; this.title = ''; this.turns = 0; this.times = []; this.taskT = 0; this.lastStep = 'none'; this.pendingFix = ''; this.noes = [];
-    this.voice = new Voice({ ctx: () => this.ctx(), now: () => performance.now(), fire: (s, m) => this.fire(s, m), think: (t, o) => this.think(t, o), release: (t) => this.release(t), drop: () => this.drop(), consume: (t) => this.listen.consume && this.listen.consume(t), heard: (t, f) => this.ui('heard', { text: t, final: f }), typeStart: (s) => { this.unseen = !!(s && s.unseen); this.label('Typing'); this.acting(true); }, typeMore: (t) => { const unseen = this.unseen; return this.quick(() => this.hands.do({ op: 'type', text: this.line(t), unseen })); }, typeFix: (n, t) => this.quick(async () => { for (; n > 0; n -= 100) await this.hands.do({ op: 'keys', combo: 'backspace', repeat: Math.min(100, n) }); if (t) await this.hands.do({ op: 'type', text: this.line(t) }); }), typeEnd: () => this.quick(async () => { this.did.push('typed what they dictated'); this.rest(); }) });
+    super(); Object.assign(this, { hands, brain, ui, settings, log, listen }); this.on_ = false; this.mode = null; this.cand = null; this.gen = 0; this.run = null; this.did = []; this.fast = Promise.resolve(); this.asking = null; this.lastSaid = ''; this.title = ''; this.turns = 0; this.times = []; this.taskT = 0; this.lastStep = 'none'; this.pendingFix = ''; this.noes = []; this.stops = 0;
+    this.voice = new Voice({ ctx: () => this.ctx(), now: () => performance.now(), fire: (s, m) => this.fire(s, m), think: (t, o) => this.think(t, o), release: (t) => this.over(t), drop: () => this.drop(), consume: (t) => this.listen.consume && this.listen.consume(t), heard: (t, f) => this.ui('heard', { text: t, final: f }), typeStart: (s) => { this.unseen = !!(s && s.unseen); this.label('Typing'); this.acting(true); }, typeMore: (t) => { const unseen = this.unseen; return this.quick(() => this.hands.do({ op: 'type', text: this.line(t), unseen })); }, typeFix: (n, t) => this.quick(async () => { for (; n > 0; n -= 100) await this.hands.do({ op: 'keys', combo: 'backspace', repeat: Math.min(100, n) }); if (t) await this.hands.do({ op: 'type', text: this.line(t) }); }), typeEnd: () => this.quick(async () => { this.did.push('typed what they dictated'); this.rest(); }) });
     const l = hands.link; l.on('user', () => this.takeover()); l.on('esc', (e) => { if (this.asking) return this.answer(false); if (e.twice && this.on_) this.stopTask('esc') || this.end(); }); l.on('tab', () => this.answer(true)); l.on('hit', (e) => { const v = this.hands.view; if (v) this.ui('cursor', { x: v.ox + e.x, y: v.oy + e.y, ms: 0, click: true, raw: true }); });
     hands.onCursor = (c) => this.ui('cursor', c);
   }
@@ -22,7 +22,7 @@ class Engine extends EventEmitter {
 
   // --- session
   async begin(mode) {
-    if (this.on_ && this.mode === mode) return; const first = !this.on_; this.on_ = true; this.mode = mode; this.ui('mode', { mode }); this.rest(); this.hands.alive = true; this.hands.watch(true); this.hands.dirty = true; if (this.brain) this.brain.warm(); if (first) { this.hands.look(true).catch((e) => this.log('look', e.message)); this.hands.refreshWindows(); this.hands.refreshApps(); } }
+    if (this.on_ && this.mode === mode) return; const first = !this.on_; this.on_ = true; this.mode = mode; this.ui('mode', { mode }); this.rest(); this.hands.alive = true; this.hands.watch(true); this.hands.dirty = true; if (this.brain) this.brain.warm(); if (first) { this.hands.els = []; /* what was on the screen the last time may be gone */ this.hands.look(true).catch((e) => this.log('look', e.message)); this.hands.refreshWindows(); this.hands.refreshApps(); } }
   end() { this.stopTask('end'); this.on_ = false; this.mode = null; this.hands.alive = false; this.hands.pending = null; this.hands.watch(false); this.voice.clear(); this.voice.typed = null; if (this.brain) this.brain.fresh(3); this.ui('mode', { mode: null }); this.emit('ended'); }
 
   // --- what the person sees
@@ -61,11 +61,17 @@ class Engine extends EventEmitter {
   typing(text) { clearTimeout(this.typeT); const t = text.trim(); this.typingNow = !!t; if (t) this.pause(); else this.resume(); if (this.cand && norm(this.cand.text) !== norm(t)) this.drop(); if (t.length < 8) return; this.typeT = setTimeout(() => { const p = parse(t, this.ctx()); if (p.rest) this.think(t, { hold: true }); }, 260); }
   async submit(text) {
     clearTimeout(this.typeT); this.typingNow = false; const t = text.trim(), n = this.sent = (this.sent || 0) + 1; if (!t) return this.resume(); let p = parse(t, this.ctx());
-    if (p.rest && POINT.test(p.rest) && this.hands.coming()) { await this.hands.list().catch(() => {}); if (!this.on_ || n !== this.sent) return; p = parse(t, this.ctx()); }  /* "click Compose", typed before the list of what is on the screen has come: a moment of waiting is faster than asking the AI where it is */
+    if (p.rest && POINT.test(p.rest) && (this.hands.coming() || this.hands.stale())) { await this.hands.list().catch(() => {}); if (!this.on_ || n !== this.sent) return; p = parse(t, this.ctx()); }  /* "click Compose", typed before the list of what is on the screen has come: a moment of waiting is faster than asking the AI where it is */
     if (this.asking && p.steps[0] && p.steps[0].op === 'answer') return this.answer(p.steps[0].yes);
     for (const s of p.steps) { if (s.op === 'type') { this.quick(async () => { await this.hands.do({ op: 'type', text: s.text, unseen: s.unseen }); this.did.push('typed the text'); }); continue; } this.fire(s, { text: t }); } if (p.rest) { if (!(this.cand && norm(this.cand.text) === norm(t))) this.think(t); this.release(t); } else { this.drop(); this.resume(); } }
 
   // --- the AI
+  // They have finished talking. For "click Compose" the list of what is on the screen may have come by now, or be about to: then it does not need the AI any more.
+  over(text) {
+    if (!POINT.test(text)) return this.release(text); if (this.late(text)) return; if (!this.hands.coming() && !this.hands.stale()) return this.release(text);
+    const g = this.gen, n = this.stops; return this.hands.list(700).catch(() => {}).then(() => { if (!this.on_ || n !== this.stops) return; const same = g === this.gen; if (!this.late(text, same) && same) this.release(text); });
+  }
+  late(text, drop = true) { if (!this.hands.els.length) return false; const p = parse(text, this.ctx()); if (p.rest || !p.steps.length || p.steps.some((s) => !s.el)) return false; if (drop) this.drop(); for (const s of p.steps) this.fire(s, { text }); return true; }
   // Starts a request, possibly before the person has finished. Nothing is carried out until release().
   async think(text, { after } = {}) {
     if (!this.brain) return this.ui('bubble', { id: 'note', text: 'Add your Claude key in the Slipstream window to use this. Simple commands work without it.', whole: true, brief: true }); this.drop(); this.pause(); clearTimeout(this.resumeT); this.turning = null; const g = ++this.gen, t0 = performance.now(); let v; try { await this.fastIdle(); v = await this.hands.look(); } catch (e) { this.log('look', e.message); return this.fail({ say: 'I can’t see the screen right now.' }); } if (g !== this.gen) return;
@@ -139,7 +145,7 @@ class Engine extends EventEmitter {
   answer(yes, timed) { const q = this.asking; if (!q) return; this.asking = null; clearTimeout(q.timer); this.hands.arm(false); if (this.active) this.hands.busy(true); this.ui('confirmed', { yes, timed: !!timed }); q.ok(yes); }
 
   // --- stopping. Returns true if there was something to stop.
-  stopTask(why) { const was = !!(this.run || this.cand || this.asking || this.active || this.turning); this.turning = null; clearTimeout(this.turnT); this.typingNow = false; this.drop(); if (this.run) { const r = this.run; this.kill(r); this.brain.keep(r.ask, r.lines.join('\n')); this.run = null; } if (this.asking) this.answer(false); this.hands.cancel(); this.voice.typed = null; this.firstT = 0; this.active = false; this.ui('working', { on: false }); if (was) { this.ui('stopped', { why }); this.emit('stopped', why); } this.rest(); return was; }
+  stopTask(why) { this.stops++; const was = !!(this.run || this.cand || this.asking || this.active || this.turning); this.turning = null; clearTimeout(this.turnT); this.typingNow = false; this.drop(); if (this.run) { const r = this.run; this.kill(r); this.brain.keep(r.ask, r.lines.join('\n')); this.run = null; } if (this.asking) this.answer(false); this.hands.cancel(); this.voice.typed = null; this.firstT = 0; this.active = false; this.ui('working', { on: false }); if (was) { this.ui('stopped', { why }); this.emit('stopped', why); } this.rest(); return was; }
   takeover() { if (!this.run && !this.active) return; this.stopTask('person'); this.ui('yours', {}); }
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);

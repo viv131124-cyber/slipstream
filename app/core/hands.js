@@ -62,6 +62,8 @@ class Hands {
     this.ripe.add(h);
   }
   // Is the list of what is on the screen still on its way? If so, waits for it, but not longer than `ms`.
+  // `stale`: something has changed since, or a new picture is on its way, so the list may be that of another window.
+  stale() { return this.dirty || !!this.busyLook; }
   coming() { const v = this.view; return !v || !!v.wait || !this.els.length || !!(v.lazy && v.page && !this.ripe.has(v.hwnd)); }
   async list(ms = 1500) { const end = performance.now() + ms; await this.look(); while (this.alive && this.coming() && performance.now() < end) { const v = this.view; await Promise.race([(v && (v.wait || v.page)) || sleep(40), sleep(Math.max(5, end - performance.now()))]); await sleep(15); if (!this.els.length && !(v && v.wait)) { this.dirty = true; await this.look(); } } }
   // One scan at a time, and at most one waiting: a heavy page would otherwise fall further and further behind.
