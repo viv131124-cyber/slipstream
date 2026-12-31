@@ -33,6 +33,9 @@ static const int64_t SLIP_MAGIC = 0x534C4950;
 inline bool ourMark(int64_t u) { return (u & 0xFFFFFFFF) == SLIP_MAGIC; }
 // Keys go through the queue of the system, questions about names and texts go straight to the program, so a question can overtake a key. Every key therefore carries a number (above the mark), and a second listener sees it leave for the program.
 inline std::atomic<int64_t> g_sent{0}, g_passed{0}, g_done{0}; inline std::atomic<bool> g_counted{false};
+// Cmd+A was the last key sent, and when: what is typed next has to take the place of everything.
+inline std::atomic<int64_t> g_all{0}; inline std::atomic<double> g_allT{0};
+inline std::atomic<double> g_lastUser{0};  // when the person last touched the mouse or the keyboard
 
 inline double nowMs() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
 // Short waits have to be exact, so the last part of each is spent looking at the clock.

@@ -1,0 +1,8 @@
+/* The look of sideways.site: ink ground, hairlines instead of shadows, amber as the only accent, violet only for time and for the corridor. */
+@font-face{font-family:'JetBrains Mono';src:url(fonts/jetbrains-mono.woff2) format('woff2');font-weight:400 500;font-display:block}
+@font-face{font-family:Inter;src:url(fonts/inter.woff2) format('woff2');font-weight:100 900;font-display:block}
+:root{--ink:#0b0e24;--deep:#151a3d;--line:#2a3166;--paper:#eceef8;--muted:#9ba1c9;--amber:#ffb13b;--violet:#7b86ff;
+--display:'Bricolage Grotesque',Inter,'Arial Black',system-ui,sans-serif;--body:Figtree,Inter,'Segoe UI',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,'SF Mono',Consolas,monospace}
+*{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}button{border:0;background:none;cursor:default}
+/* The name, from the logo file itself: only the part with the letters is shown where the mark stands beside it anyway. */
+.site{display:block;flex:none;width:76px;height:22px;background:url(wordmark.png) -24.4px 50%/auto 22px no-repeat}

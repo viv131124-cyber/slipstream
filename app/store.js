@@ -1,4 +1,4 @@
-// Settings, the Claude key (encrypted by Windows for this user only), spending and history. All of it stays on this computer.
+// Settings, the Claude key (encrypted by the system for this user only), spending and history. All of it stays on this computer.
 const fs = require('fs'), path = require('path');
 const DEF = { consent: 0, model: 'quick', speed: 'fast', wait: 'normal', custom: '', mic: '', shortcut: 'Control+Shift+Space', start: 'voice', keepFocus: true, showWords: false, login: false, history: true, pos: null };
 const PRICE = { 'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-6': [2, 10], 'claude-opus-5-6': [4, 20] };  // dollars per million tokens

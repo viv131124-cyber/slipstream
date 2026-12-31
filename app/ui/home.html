@@ -1,20 +1,25 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Slipstream</title><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"><link rel="stylesheet" href="home.css"></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Slipstream</title><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"><link rel="stylesheet" href="brand.css"><link rel="stylesheet" href="home.css"></head><body>
 <div id="drag"></div>
 <aside>
-  <canvas id="orb"></canvas><h1>Slipstream</h1><p id="line">Say it. It’s done.</p>
-  <button id="talk" class="big"><svg viewBox="0 0 24 24"><rect x="8.6" y="2.6" width="6.8" height="11.6" rx="3.4"/><path d="M4.9 11.6a7.1 7.1 0 0 0 14.2 0M12 18.7v2.9"/></svg><span>Talk</span></button><button id="type" class="big two"><svg viewBox="0 0 24 24"><rect x="2.6" y="5.6" width="18.8" height="12.8" rx="3"/><path d="M6.4 9.6h.01M10 9.6h.01M13.8 9.6h.01M17.5 9.6h.01M7.8 14.3h8.4"/></svg><span>Type</span></button>
+  <canvas id="sky"></canvas><div class="veil"></div>
+  <img class="logo" src="wordmark.png" alt="sideways.site" draggable="false">
+  <p class="eye" id="ver">Slipstream</p><h1>Say it. It’s <em>done.</em></h1>
+  <p id="line">Talk or type. Slipstream moves the mouse, presses the keys and opens the apps.</p>
+  <div class="go"><button id="talk" class="big">Talk</button><button id="type" class="big two">Type</button></div>
   <p id="keys"></p>
+  <a class="by" href="https://sideways.site" target="_blank">Made by sideways.site ↗</a>
 </aside>
 <main>
   <nav><button data-t="ready" class="on">Ready check</button><button data-t="set">Settings</button><button data-t="past">History</button></nav>
   <section id="ready">
-    <div class="row" id="r-help"><i></i><div><b>Control of this PC</b><span></span></div></div>
+    <div class="row" id="r-help"><i></i><div><b>Control of this <u>PC</u></b><span></span></div><button class="mini" hidden></button></div>
+    <div class="row" id="r-see" hidden><i></i><div><b>Your screen</b><span></span></div><button class="mini" hidden></button></div>
     <div class="row" id="r-ear"><i></i><div><b>Listening</b><span></span></div></div>
-    <div class="row" id="r-mic"><i></i><div><b>Microphone</b><span></span></div><select id="micsel" aria-label="Microphone"></select></div>
+    <div class="row" id="r-mic"><i></i><div><b>Microphone</b><span></span></div><select id="micsel" aria-label="Microphone"></select><button class="mini" hidden></button></div>
     <div class="row" id="r-key"><i></i><div><b>Claude</b><span></span></div><button id="keychg" class="mini">Change</button></div>
-    <form id="keyform" hidden><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="Claude API key"><button class="mini go">Save</button><p>The key is encrypted by Windows and stays on this PC. Get one at <a href="https://platform.claude.com/settings/keys" target="_blank">platform.claude.com</a>. Use is billed to that account.</p><p id="keymsg" role="alert"></p></form>
-    <h2>Things to try</h2>
-    <ul id="try"><li>“Open Notepad and type hello there”</li><li>“Scroll down”, “next tab”, “close the window”</li><li>“Search for my messages from Andrew in WhatsApp”</li><li>“Find a cheap flight to Rome in March”</li><li>“What does this page say about refunds?”</li><li>“Point at the button that exports this”</li></ul>
+    <form id="keyform" hidden><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="Claude API key"><button class="mini go">Save</button><p>The key is encrypted and stays on this <u>PC</u>. Get one at <a href="https://platform.claude.com/settings/keys" target="_blank">platform.claude.com ↗</a>. Use is billed to that account.</p><p id="keymsg" role="alert"></p></form>
+    <h2 class="eye">Things to try</h2>
+    <ul id="try"></ul>
   </section>
   <section id="set" hidden>
     <label class="opt"><div><b>Model speed</b><span>Fastest suits most things. Careful thinks longer before each step.</span></div><div class="seg" data-k="model"><button data-v="quick">Fastest</button><button data-v="careful">Careful</button></div></label>
@@ -24,14 +29,14 @@
     <label class="opt col"><div><b>About you and how you like things</b><span>For example: “My email is in Outlook. Write in British English.” Claude reads this with every request.</span></div><textarea id="custom" rows="3" maxlength="1500"></textarea></label>
     <label class="opt"><div><b>Keep the typing bar ready</b><span>After each request the cursor goes back to it, unless you have moved on.</span></div><input type="checkbox" data-c="keepFocus"></label>
     <label class="opt"><div><b>Show what it hears</b><span>Your words appear under the logo while you talk.</span></div><input type="checkbox" data-c="showWords"></label>
-    <label class="opt"><div><b>Start with Windows</b><span>Waits quietly in the tray.</span></div><input type="checkbox" data-c="login"></label>
-    <label class="opt"><div><b>Keep a history</b><span>Only on this PC.</span></div><input type="checkbox" data-c="history"></label>
+    <label class="opt"><div><b id="login">Start with Windows</b><span id="loginsay">Waits quietly in the tray.</span></div><input type="checkbox" data-c="login"></label>
+    <label class="opt"><div><b>Keep a history</b><span>Only on this <u>PC</u>.</span></div><input type="checkbox" data-c="history"></label>
   </section>
   <section id="past" hidden><div id="spend"></div><div id="list"></div><button id="forget" class="mini">Clear history</button></section>
 </main>
-<div id="first" hidden><div><h2>Before you start</h2><ol>
+<div id="first" hidden><div><p class="eye">Before you start</p><h2>Four things to know</h2><ol>
   <li><b>It sees your screen.</b> While a session is on, pictures of your screen and the names of your apps and open windows go to Claude (Anthropic) so it can decide what to do. Close anything private first.</li>
-  <li><b>Your voice stays here.</b> Speech is turned into text on this PC. Only the words are sent.</li>
+  <li><b>Your voice stays here.</b> Speech is turned into text on this <u>PC</u>. Only the words are sent.</li>
   <li><b>It can get things wrong.</b> It asks before it sends, pays or deletes, and it never types passwords or card numbers. Still, keep an eye on it.</li>
   <li><b>You always win.</b> Move the mouse, say “stop”, or press Esc twice, and it stops at once.</li></ol><button id="agree" class="big">I understand</button></div></div>
-<script src="orb.js"></script><script src="home.js"></script></body></html>
+<script src="flight.js"></script><script src="home.js"></script></body></html>

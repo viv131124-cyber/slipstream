@@ -1,20 +1,17 @@
-<!doctype html><html><head><meta charset="utf-8"><title>Slipstream overlay</title><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; script-src 'self'; worker-src 'self' blob:"><link rel="stylesheet" href="overlay.css"></head><body>
-<svg width="0" height="0" style="position:absolute"><defs>
-  <filter id="goo" x="-20%" y="-60%" width="140%" height="220%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="5" result="b"/><feColorMatrix in="b" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 26 -12" result="g"/><feComposite in="SourceGraphic" in2="g" operator="over"/></filter>
-  <path id="arrow" d="M1.6 1.6 L18 7.3 L10.9 10.9 L7.3 18 Z"/>
-</defs></svg>
+<!doctype html><html><head><meta charset="utf-8"><title>Slipstream overlay</title><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; script-src 'self'; worker-src 'self' blob:"><link rel="stylesheet" href="brand.css"><link rel="stylesheet" href="overlay.css"></head><body>
+<svg width="0" height="0" style="position:absolute"><defs><path id="arrow" d="M1.6 1.6 L18 7.3 L10.9 10.9 L7.3 18 Z"/></defs></svg>
 <svg id="ink"></svg>
 <div id="layer"></div>
 <div id="hud" hidden>
-  <canvas id="orb" data-hit title="Click to type instead"></canvas>
-  <div id="pill" data-hit><canvas class="tint"></canvas><span id="label"><b>Listening</b></span><button id="stop" title="Stop (Esc twice)" aria-label="Stop"><i></i></button></div>
+  <canvas id="orb"></canvas><div id="tile" data-hit role="button" title="Type instead" aria-label="Type instead"></div>
+  <div id="pill" data-hit><i class="site"></i><span id="label"><b>Listening</b></span><span class="took" hidden></span><button id="stop" title="Stop (Esc twice)">Stop</button></div>
   <div id="words" hidden></div>
 </div>
 <div id="bar" data-hit hidden>
-  <canvas class="tint"></canvas><input id="say" placeholder="Control computer" spellcheck="false" autocomplete="off" aria-label="Control computer">
-  <button id="mic" title="Talk instead" aria-label="Talk instead"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8.6" y="2.6" width="6.8" height="11.6" rx="3.4"/><path d="M4.9 11.6a7.1 7.1 0 0 0 14.2 0M12 18.7v2.9"/></svg></button>
-  <button id="stop2" title="Stop (Esc twice)" aria-label="Stop"><i></i></button>
+  <canvas id="wake"></canvas><img src="logo.png" alt="" draggable="false">
+  <input id="say" placeholder="Tell it what to do" spellcheck="false" autocomplete="off" aria-label="Tell it what to do">
+  <i class="site"></i><span class="took" hidden></span><button id="mic" title="Talk instead">Talk</button><button id="stop2" title="Stop (Esc twice)">Stop</button>
 </div>
 <div id="agent" hidden><div id="tail"></div><svg id="arrowsvg" viewBox="-6 -6 34 34" width="34" height="34"><use href="#arrow" class="o"/><use href="#arrow" class="k"/></svg><i id="dot"></i></div>
-<div id="confirm" data-hit hidden><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="9.2" class="r0"/><circle cx="12" cy="12" r="9.2" class="r1" pathLength="100"/></svg><span></span></div>
-<script src="orb.js"></script><script src="overlay.js"></script><script src="mic.js"></script></body></html>
+<div id="confirm" data-hit hidden><kbd>Tab</kbd><span></span><em>Esc to skip</em><b></b><i></i></div>
+<script src="flight.js"></script><script src="overlay.js"></script><script src="mic.js"></script></body></html>

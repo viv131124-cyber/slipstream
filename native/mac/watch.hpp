@@ -4,7 +4,6 @@
 #include "common.hpp"
 #include "apps.hpp"
 
-inline std::atomic<double> g_lastUser{0};
 inline std::mutex g_boxM; inline std::vector<RECT> g_boxes;  // the parts of our own drawing that can be pressed
 inline bool overUs(POINT p) { std::lock_guard<std::mutex> l(g_boxM); for (auto& b : g_boxes) if (inside(b, p)) return true; return false; }
 // The same for a window of ours that is no drawing.

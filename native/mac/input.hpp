@@ -46,6 +46,7 @@ inline void sendKey(const Key& k, bool up, CGEventFlags f) {
   CGEventFlags own = CGEventGetFlags(e) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNonCoalesced); CGEventSetFlags(e, k.mod ? f | kCGEventFlagMaskNonCoalesced : f | own); post(e);
 }
 inline std::vector<std::string> splitKeys(const std::string& s) { std::vector<std::string> v; std::string c; for (size_t i = 0; i < s.size(); i++) { if (s[i] == '+' && !c.empty()) { v.push_back(c); c.clear(); } else if (s[i] != ' ') c += s[i]; } if (!c.empty()) v.push_back(c); return v; }
+inline bool isAll(const std::string& s) { auto k = splitKeys(s); for (auto& x : k) std::transform(x.begin(), x.end(), x.begin(), ::tolower); if (k.size() != 2) return false; if (k[0] == "a") std::swap(k[0], k[1]); return k[1] == "a" && (k[0] == "cmd" || k[0] == "command" || k[0] == "win" || k[0] == "super" || k[0] == "meta"); }
 struct Held {  // presses keys now and always lets go of them, even when cancelled
   std::vector<Key> k; bool ok = true; std::string bad; CGEventFlags f = 0;
   explicit Held(const std::string& combo) {
