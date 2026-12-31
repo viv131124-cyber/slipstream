@@ -1,0 +1,8 @@
+'use strict';
+const test = require('node:test'), assert = require('node:assert'); const { Hearing } = require('../../app/core/hearing');
+// Time runs by hand: `go(ms, step)` lets it pass, calling `step` every 33 ms.
+const make = (ready = () => true) => { const log = []; let t = 1000; const h = new Hearing({ now: () => t, ready, restart: () => log.push('restart'), tell: () => log.push('tell') }); h.begin(); clearInterval(h.timer); return { h, log, go: (ms, step) => { for (const end = t + ms; t < end;) { t += 33; if (step) step(); h.check(); } } }; };
+test('hears something: nothing happens', () => { const { h, log, go } = make(); h.opened(); go(60000, () => h.sound()); assert.deepEqual(log, []); });
+test('hears nothing: starts the microphone twice, then says so once', () => { const { h, log, go } = make(); h.opened(); go(3000); assert.deepEqual(log, ['restart']); h.opened(); go(3000); assert.deepEqual(log, ['restart', 'restart']); h.opened(); go(30000); assert.deepEqual(log, ['restart', 'restart', 'tell']); });
+test('waits for the microphone to open, and for the listener to get ready', () => { let up = false; const { h, log, go } = make(() => up); go(20000); assert.deepEqual(log, []); h.opened(); go(20000); assert.deepEqual(log, []); up = true; go(2000); assert.deepEqual(log, []); go(1000); assert.deepEqual(log, ['restart']); });
+test('once it hears again it starts counting afresh, and after the session it is quiet', () => { const { h, log, go } = make(); h.opened(); go(3000); h.opened(); go(3000); h.opened(); go(500, () => h.sound()); go(3000); assert.deepEqual(log, ['restart', 'restart', 'restart']); h.end(); go(20000); assert.equal(log.length, 3); });

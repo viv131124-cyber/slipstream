@@ -34,7 +34,7 @@ class Voice {
     let text = e.text.trim(); const two = this.prefix || this.typed !== null ? null : this.short(e.alt); if (!text && !two) return; let p = this.prefix ? { steps: [], rest: text, done: false } : parse(text, this.h.ctx()); const first = p.steps.length === 1 && !p.rest ? p.steps[0] : null;
     if (two) { const q = parse(two, this.h.ctx()); if (first && sig(first) === sig(q.steps[0])) e.sure = true; else if (!first && !p.steps.length && count(text) <= 1) { p = q; text = two; e.second = true; } } this.lastText = text; this.words = e.words; this.lastAt = e.at; this.saidT = this.h.now(); const prev = this.hist[this.hist.length - 1]; this.hist.push({ text, p, second: !!e.second, sigs: p.steps.map(sig) }); if (this.hist.length > 8) this.hist.shift(); this.h.heard(this.full(text), false);
     if (this.spec && norm(this.spec) !== norm(this.full(text)) && e.silent < 60) { this.spec = null; this.h.drop(); }  // they carried on talking
-    this.act(e, p, prev); if (p.rest && e.quiet >= 60 && count(p.rest) >= 2 && prev && norm(prev.text) === norm(text)) this.early(text);
+    this.act(e, p, prev); /* "Open note" ... "pad": the gap inside a name is no reason to ask */ if (p.rest && e.quiet >= (/^(?:open|launch|start|close|go to|switch to)\s+\S+$/i.test(p.rest.trim()) ? 160 : 60) && count(p.rest) >= 2 && prev && norm(prev.text) === norm(text)) this.early(text);
   }
   // Ask the AI early, at the first hint of a pause; its answer is held until we are sure they have finished.
   early(text) { const t = this.full(text); if (this.spec && norm(this.spec) === norm(t)) return; if (this.spec) this.h.drop(); this.spec = t; this.h.think(t, { hold: true }); }
