@@ -301,6 +301,7 @@
     FunctionEnd
     !define MUI_FINISHPAGE_RUN
     !define MUI_FINISHPAGE_RUN_FUNCTION "StartApp"
+    !define MUI_FINISHPAGE_NOREBOOTSUPPORT ; nothing here ever needs a restart, so the last page never offers one
     !define MUI_PAGE_CUSTOMFUNCTION_SHOW slipPage
     !insertmacro MUI_PAGE_FINISH
   !macroend
@@ -314,6 +315,7 @@
     !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.slipPage
   !macroend
   !macro customUninstallPage
+    !define MUI_FINISHPAGE_NOREBOOTSUPPORT
     !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.slipPage
   !macroend
 !endif
