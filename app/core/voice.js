@@ -1,5 +1,5 @@
 // Decides when to act on what is being said. Listener events in; actions, dictation and AI requests out.
-const { parse } = require('./intents'); const { norm } = require('./words');
+const { parse } = require('./intents'); const { norm } = require('./words'); const { tidy, OPEN } = require('./tidy');
 const sig = (s) => s.op + '|' + (s.combo || s.what || s.app || s.url || s.dir || (s.el && s.el.i) || s.to || s.by || s.mute || s.yes || '') + '|' + (s.repeat || 1);
 const count = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
 const OPEN_END = /(?:\b(?:and|then|or|but|to|the|a|an|of|for|with|in|on|at|from|my|your|is|are|that|which|because|so|if|when|like|about|by|as|um+|uh+|called|named|saying|says|write|say|make|put|add)|,)$/i;
@@ -54,8 +54,8 @@ class Voice {
   }
   // "type ..." is written while it is being spoken: words count as settled once two readings agree and newer words follow them.
   dictate(s, e, before, closing) {
-    const now = s.text, was = before && before.op === 'type' ? before.text : ''; if (this.typed === null) { if (!now || (!was && !e.end)) return; this.typed = ''; this.h.typeStart(); }
-    let stable = ''; if (e.end || closing || e.quiet > 180) stable = now; else { const a = now.split(/(?<=\s)/), b = was.split(/(?<=\s)/); let k = 0; while (k < a.length - 1 && k < b.length && a[k] === b[k]) k++; stable = a.slice(0, k).join(''); }
+    const now = tidy(s.text), was = before && before.op === 'type' ? tidy(before.text) : ''; if (this.typed === null) { if (!now || (!was && !e.end)) return; this.typed = ''; this.h.typeStart(); }
+    let stable = ''; if (e.end || closing || e.quiet > 180) stable = now; else { const a = now.split(/(?<=\s)/), b = was.split(/(?<=\s)/); let k = 0; while (k < a.length - 1 && k < b.length && a[k] === b[k]) k++; stable = a.slice(0, k).join('').replace(OPEN, ''); }
     this.write(stable, e.end || closing || e.quiet > 180); if (e.end) this.endType();
   }
   write(want, fix) {

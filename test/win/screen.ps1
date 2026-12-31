@@ -15,6 +15,9 @@ public static class Disp {
     if (!any) return "no sizes to choose from"; return "asked for " + best.w + "x" + best.h + ", answer " + ChangeDisplaySettingsW(ref best, 0); }
 }
 '@
+# A Windows 11 machine for tests starts with the "Choose privacy settings" page of a new PC in front of everything. Nobody is there to go through it.
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name DisablePrivacyExperience -Value 1 -Type DWord -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 6; $i++) { $p = Get-Process WWAHost -ErrorAction SilentlyContinue; if (-not $p) { break }; "closing the first-run page of a new PC"; $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
 "before: $([Disp]::Now())"
 [Disp]::Set($W, $H)
 if ([Disp]::Now() -notmatch "^${W}x${H}" -and (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue)) { try { Set-DisplayResolution -Width $W -Height $H -Force -ErrorAction Stop | Out-Null } catch { "Set-DisplayResolution: $_" } }

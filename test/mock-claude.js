@@ -1,8 +1,8 @@
 // A stand-in for the Claude API with a chosen delay, so that the app's own overhead can be measured and its behaviour tested without spending anything.
 const http = require('http');
-function mock({ first = 500, perToken = 6, script, port = 0 }) {
+function mock({ first = 500, perToken = 6, script, port = 0, key = '' }) {
   const reqs = []; const srv = http.createServer((q, s) => {
-    if (q.method === 'GET') { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ id: 'claude-haiku-5-5', type: 'model', display_name: 'mock', created_at: '2026-01-01T00:00:00Z' })); }
+    if (q.method === 'GET') { s.setHeader('content-type', 'application/json'); if (key && (q.headers['x-api-key'] || (q.headers.authorization || '').replace(/^Bearer /, '')) !== key) { s.statusCode = 401; return s.end('{"type":"error","error":{"type":"authentication_error","message":"no"}}'); } return s.end(JSON.stringify({ id: 'claude-haiku-5-5', type: 'model', display_name: 'mock', created_at: '2026-01-01T00:00:00Z' })); }
     let b = ''; q.on('data', (d) => { b += d; }); q.on('end', async () => {
       const j = JSON.parse(b); const r = { t: performance.now(), body: j, bytes: b.length, aborted: false }; reqs.push(r); let gone = false; s.on('close', () => { if (!s.writableEnded) { gone = true; r.aborted = true; } }); const last = j.messages[j.messages.length - 1]; const text = last.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n'); const said = (text.match(/<person>([\s\S]*?)<\/person>/) || [])[1] || ''; let out = script({ text, said, n: reqs.length, messages: j.messages, body: j }); if (out && out.hang) return; const cut = out && out.cut; if (cut) out = out.text;  /* hang: never answers; cut: the connection breaks after that many pieces */
       if (out && out.status) { s.statusCode = out.status; s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ type: 'error', error: { type: out.type || 'api_error', message: out.message || 'mock error' } })); }

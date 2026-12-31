@@ -18,11 +18,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.parts || '[{"os":"windows-latest","what":"helper"},{"os":"windows-latest","what":"app-1"},{"os":"windows-latest","what":"app-2"},{"os":"windows-latest","what":"app-3"},{"os":"windows-latest","what":"installer"},{"os":"windows-latest","what":"everyone"},{"os":"windows-11-arm","what":"helper"},{"os":"windows-11-arm","what":"installer"}]') }}
+        include: ${{ fromJSON(inputs.parts || '[{"os":"windows-latest","what":"helper"},{"os":"windows-latest","what":"app-1"},{"os":"windows-latest","what":"app-2"},{"os":"windows-latest","what":"app-3"},{"os":"windows-latest","what":"installer"},{"os":"windows-latest","what":"everyone"},{"os":"windows-11-arm","what":"helper"},{"os":"windows-11-arm","what":"installer"},{"os":"windows-11-arm","what":"everyone"},{"os":"windows-11-arm","what":"app-1"},{"os":"windows-11-arm","what":"app-2"},{"os":"windows-11-arm","what":"app-3"}]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 24, cache: "${{ startsWith(matrix.what, 'app') && 'npm' || '' }}" }
+        with: { node-version: 24, architecture: x64, cache: "${{ startsWith(matrix.what, 'app') && 'npm' || '' }}" }
       - name: An ordinary screen size
         shell: pwsh
         run: ./test/win/screen.ps1

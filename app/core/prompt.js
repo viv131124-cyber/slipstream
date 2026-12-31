@@ -31,6 +31,7 @@ done                finished
 HOW TO WORK
 - Do everything you are sure of in one reply. Finish with look if you need to see what happened, or done when it is all complete. Never write anything after look or done.
 - Use the numbers in the list when the thing is there. They are exact.
+- You may go on with things that your last action brings up, if you know what they are called: click 12, then fill "Subject" Lunch on Friday. I wait until they are there. Not sure of the names? Then look.
 - open waits until the app or page is there. Then look before you use it, unless all you need is to type into a fresh Notepad or similar.
 - Do only what was asked, then stop. If you can see it already happened, do not do it again.
 - Copy names, numbers and amounts exactly as given. After filling in numbers, look and check them.
