@@ -37,6 +37,8 @@ Next
 '@
 $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'; New-Item -Path $ifeo -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty -Path $ifeo -Name Debugger -Value "wscript.exe //B $vbs" -ErrorAction SilentlyContinue
 for ($i = 0; $i -lt 6; $i++) { $p = Get-Process WWAHost -ErrorAction SilentlyContinue; if (-not $p) { break }; "closing the first-run page of a new PC"; $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+# A new PC may also say that its paging file is not set up yet. That message would come up in front of whatever is being tested.
+Get-Process SystemPropertiesPerformance, SystemPropertiesAdvanced -ErrorAction SilentlyContinue | ForEach-Object { "closing a message about the paging file"; $_ | Stop-Process -Force -ErrorAction SilentlyContinue }
 "before: $([Disp]::Now())"
 [Disp]::Set($W, $H)
 if ([Disp]::Now() -notmatch "^${W}x${H}" -and (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue)) { try { Set-DisplayResolution -Width $W -Height $H -Force -ErrorAction Stop | Out-Null } catch { "Set-DisplayResolution: $_" } }

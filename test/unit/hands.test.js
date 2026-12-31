@@ -122,6 +122,9 @@ for (const [what, move, how, most] of [['has not begun to move yet', ramp(120, 2
 test('something that has only come into view with the scrolling is in the list', async () => {
   const { h, l } = gliding(ramp(12, 190, 300), { web: true }), all = l.request; l.request = async (m) => { const u = await all(m); if (m.op === 'ui') u.els = [...u.els, { i: 5, r: 'button', n: 'Item 100', x: 40, y: u.els[2].y + 300, w: 80, h: 30 }].filter((e) => e.y < 780); return u; }; await h.look(); assert.ok(!h.els.some((e) => e.n === 'Item 100')); await h.do({ op: 'scroll', dir: 'down', n: 3 }); await h.list(); const e = h.els.find((x) => x.n === 'Item 100'); assert.ok(e, 'not in the list'); assert.equal(e.y, 640);
 });
+test('everybody who asks while a page is still arriving gets the same list', async () => {
+  const { l, h, lists } = gliding(ramp(12, 190, 300), { web: true }); await h.look(); await h.do({ op: 'scroll', dir: 'down', n: 3 }); const n = lists(), late = new Promise((r) => setTimeout(() => { l.emit('change', { calm: true, cells: 3 }); r(h.look()); }, 300)); await Promise.all([h.list(), h.look(), h.scan(), late]); assert.equal(lists() - n, 1); assert.equal(h.els.find((e) => e.n === 'Buy').y, 340); assert.equal(h.rolled, null);
+});
 test('scrolled twice, one right after the other: the places after the second time count', async () => {
   let k = 0; const one = ramp(12, 190, 300), { h, l, click } = gliding((t) => one(t), { web: true }), all = l.request; await h.look(); const el = h.els.find((e) => e.n === 'Buy'); l.request = (m) => { if (m.op === 'scroll') k++; return all(m); }; await h.do({ op: 'scroll', dir: 'down', n: 3 }); const early = h.scan(); await new Promise((r) => setTimeout(r, 120)); await h.do({ op: 'scroll', dir: 'down', n: 3 }); await h.do({ op: 'click', el }); await early; assert.equal(k, 2); assert.deepEqual([click().x, click().y], [80, 355]); assert.equal(h.rolled, null);
 });

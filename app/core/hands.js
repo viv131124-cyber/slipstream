@@ -21,7 +21,7 @@ const KEEPS = MAC ? /textedit|\bnotes\b|stickies/i : /notepad/i;
 class Hands {
   constructor(link, { size = [1280, 800], onCursor = () => {}, log = () => {} } = {}) {
     this.genOf = new WeakMap(); this.scrollT = -1e9; this.beats = []; this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.ripe = new Set();
-    link.on('change', (e) => { if (e && e.calm === false) { this.old = true; return; }  /* only a video or something else that never stops moving: the picture is old, but nothing has happened */ this.dirty = true; this.changeT = performance.now(); this.beats.push({ t: this.changeT, n: (e && e.cells) || 1000 }); if (this.beats.length > 60) this.beats.shift(); if (this.alive) { clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.look().catch(() => {}), 60); } });
+    link.on('change', (e) => { if (e && e.calm === false) { this.old = true; return; }  /* only a video or something else that never stops moving: the picture is old, but nothing has happened */ this.dirty = true; this.changeT = performance.now(); this.beats.push({ t: this.changeT, n: (e && e.cells) || 1000 }); if (this.beats.length > 60) this.beats.shift(); if (this.alive) { clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.look().catch(() => {}), e && e.cells < 12 && this.changeT - this.scrollT < 1300 ? 600 : 60); } });  /* half a second after a scroll the button under the pointer lights up: no reason for another list, which would only be in the way of a click */
   }
   async begin() { await this.refreshApps(true); await this.refreshWindows(); }
   // Which apps are installed. Read again when a session starts, so that a program that came in the meantime is known too, and its website is not opened instead.
@@ -46,7 +46,8 @@ class Hands {
       }); this.view = v; return v;
     })().finally(() => { if (this.busyLook === p) this.busyLook = null; }); this.busyLook = p; return p.then((v) => this.listed(v));
   }
-  take(v, u) { for (const e of u.els) this.genOf.set(e, u.gen); v.els = u.els; v.gen = u.gen; if (v.tops === undefined) v.tops = u.tops; v.lazy = !!u.lazy; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) { this.els = u.els; this.elsOf = u.hwnd; this.elsTops = u.tops; this.web = u.lazy; } }
+  known(u) { for (const e of u.els) this.genOf.set(e, u.gen); this.els = u.els; this.elsOf = u.hwnd; this.elsTops = u.tops; this.web = u.lazy; }
+  take(v, u) { for (const e of u.els) this.genOf.set(e, u.gen); v.els = u.els; v.gen = u.gen; if (v.tops === undefined) v.tops = u.tops; v.lazy = !!u.lazy; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) this.known(u); }
   // Waits for the list for about as long as the last one took. One that takes far too long is not waited for: the picture says enough to go on with.
   // The first time in a browser window, the page is worth waiting for a little longer: without it there is only the frame of the window.
   async listed(v) {
@@ -67,20 +68,20 @@ class Hands {
   // `stale`: something has changed since, or a new picture is on its way, so the list may be that of another window.
   stale() { return this.dirty || !!this.busyLook; }
   coming() { const v = this.view; return !v || !!v.wait || !!this.rolled || !this.els.length || !!(v.lazy && v.page && !this.ripe.has(v.hwnd)); }
-  async list(ms = 1500) { const end = performance.now() + ms; await this.look(); while (this.alive && this.coming() && performance.now() < end) { const v = this.view; await Promise.race([(v && (v.wait || v.page)) || sleep(40), sleep(Math.max(5, end - performance.now()))]); await sleep(15); if (!this.els.length && !(v && v.wait)) { this.dirty = true; await this.look(); } } }
-  // One scan at a time, and at most one waiting: a heavy page would otherwise fall further and further behind.
+  async list(ms = 1500) { const end = performance.now() + ms; if (this.rolled) { await Promise.race([this.scan(), sleep(ms + 1500)]); if (!this.rolled && this.els.length) return; } await this.look(); while (this.alive && this.coming() && performance.now() < end) { const v = this.view; await Promise.race([(v && (v.wait || v.page)) || sleep(40), sleep(Math.max(5, end - performance.now()))]); await sleep(15); if (!this.els.length && !(v && v.wait)) { this.dirty = true; await this.look(); } } }
+  // One scan at a time, and at most one waiting: a heavy page would otherwise fall further and further behind. One that is still waiting for a page to arrive has not begun to read, so it is as good as a new one.
   scan() {
-    if (this.scanning) return this.nextScan || (this.nextScan = this.scanning.then(() => { this.nextScan = null; return this.scan(); }));
+    if (this.scanning) return !this.begun ? this.scanning : this.nextScan || (this.nextScan = this.scanning.then(() => { this.nextScan = null; return this.scan(); }));
     const p = this.asked().catch(() => null).finally(() => { if (this.scanning === p) this.scanning = null; }); this.scanning = p; return p;
   }
   // The list, asked for again when it had to be made too early: they have scrolled once more, or things have moved while it was being made.
   // `stiff`: a window in whose list nothing ever moves (a map, a PDF) is not waited for a third time.
   async asked() {
-    const get = () => this.link.request({ op: 'ui', max: 220, texts: true }, 6000).catch(() => null); let u = null;
+    const get = () => { this.begun = true; return this.link.request({ op: 'ui', max: 220, texts: true }, 6000).catch(() => null); }; let u = null;
     for (let k = 0; k < 4; k++) {
-      const s = this.rolled; if (!s) return u || get(); await s.go; await this.landed(s); const was = s.last; u = await get(); if (this.rolled !== s) continue;
+      const s = this.rolled; if (!s) return u || get(); this.begun = false; await s.go; await this.landed(s); const was = s.last; u = await get(); if (this.rolled !== s) continue;
       if (u && u.ok && u.hwnd === s.hwnd && performance.now() - s.t < 2500 && s.marks.length && (await this.places(s)) !== was) continue;
-      if (s.marks.length && s.start) this.stiff = s.told ? null : { hwnd: s.hwnd, n: (this.stiff && this.stiff.hwnd === s.hwnd ? this.stiff.n : 0) + 1 }; this.rolled = null; break;
+      if (s.marks.length && s.start) this.stiff = s.told ? null : { hwnd: s.hwnd, n: (this.stiff && this.stiff.hwnd === s.hwnd ? this.stiff.n : 0) + 1 }; this.rolled = null; if (u && u.ok && u.els.length) this.known(u); break;
     }
     return u;
   }
