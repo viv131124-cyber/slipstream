@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: ./test/win/screen.ps1
       - name: Get the installer
-        if: matrix.what != 'helper'
+        if: matrix.what != 'helper' && matrix.what != 'typing'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force setup | Out-Null
@@ -40,6 +40,9 @@ jobs:
       - name: The hands and eyes on their own
         if: matrix.what == 'helper'
         run: node test/win/helper.js
+      - name: Typing into all kinds of boxes
+        if: matrix.what == 'typing'
+        run: node test/win/typing.js
       - name: The installer
         if: matrix.what == 'installer'
         run: node test/win/installed.js setup/Slipstream-Setup.exe

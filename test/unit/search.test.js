@@ -128,7 +128,9 @@ T('with the AI: what needs thinking goes to it, and the app is opened at once', 
   ['message Andrew on Discord', 'launch Discord | AI'],
   ['play some jazz on Spotify', 'launch Spotify | AI'],
   ['search for my phone number', 'AI'],
-  ['search for the messages Andrew sent me in WhatsApp', 'launch WhatsApp | AI'],
+  ['search for the messages Andrew sent me in WhatsApp', 'find in WhatsApp: Andrew'],
+  ['search for the messages Andrew sent me about the trip in WhatsApp', 'launch WhatsApp | AI'],
+  ['how do I search for my messages in WhatsApp', 'AI'],
   ['look at my WhatsApp messages', 'launch WhatsApp | AI'],
 ]);
 T('the name of the app was heard wrong', {}, [
@@ -187,3 +189,18 @@ test('which window belongs to an app', () => {
   const wa = named('whatsapp', { apps }), yes = [{ title: 'WhatsApp', exe: 'WhatsApp.exe' }, { title: 'WhatsApp', exe: 'ApplicationFrameHost.exe' }, { title: '(3) WhatsApp - Google Chrome', exe: 'chrome.exe' }, { title: 'WhatsApp - Opera', exe: 'opera.exe' }, { title: 'WhatsApp', exe: 'WhatsApp.Root.exe' }], no = [{ title: 'how to use WhatsApp - Google Search - Opera', exe: 'opera.exe' }, { title: 'WhatsApp', exe: 'explorer.exe' }, { title: 'WhatsApp notes.txt - Notepad', exe: 'Notepad.exe' }];
   for (const w of yes) assert.ok(isIn(w, wa), 'should be: ' + JSON.stringify(w)); for (const w of no) assert.ok(!isIn(w, wa), 'should not be: ' + JSON.stringify(w));
 });
+
+// Said to the first test build, which opened the browser each time.
+const MESSAGES = ['look for my messages', 'Look for my messages.', 'look for messages', 'look for some messages', 'look for a message', 'look through my messages', 'look up my messages', 'look for the messages', 'look for my chats', 'search for my messages', 'search for some messages', 'search for a message', 'find my messages', 'can you look for my messages', 'I want to look for my messages', 'I want you to look for my messages', 'I said look for my messages', 'No, look for my messages.', 'no no look for my messages', 'not Google, look for my messages', 'not in Opera, look for my messages'];
+for (const ai of [false, true]) T(`"look for my messages" opens the messages, however it is said${ai ? ', with the AI' : ''}`, { ai }, MESSAGES.map((t) => [t, 'find in WhatsApp:']));
+for (const ai of [false, true]) T(`and with the name of the app${ai ? ', with the AI' : ''}`, { ai }, ['look for my messages in WhatsApp', 'look for my WhatsApp messages', 'I said look for my messages in WhatsApp', 'No, look for my messages in WhatsApp.', 'no, not in Opera, search for my messages in WhatsApp', 'I need to find my messages in WhatsApp', "I'm trying to find my messages in WhatsApp", 'let me search for my messages on WhatsApp'].map((t) => [t, 'find in WhatsApp:']));
+test('without any app for messages it asks, and never searches the web for them', () => { const few = ['Opera GX Browser', 'Notepad', 'Settings', 'File Explorer', 'Microsoft Teams', 'Outlook (new)'].map((n) => ({ n, a: n })); for (const t of MESSAGES) { assert.equal(run(t, { apps: few }), 'ask which app', t); assert.equal(run(t, { apps: few, ai: true }).replace(/^.* \| /, ''), 'AI', t); assert.equal(run(t, { apps: few, windows: [{ title: '(3) WhatsApp - Opera', exe: 'opera.exe', hwnd: 5 }] }), 'find in WhatsApp:', t); } });
+test('a wrong search can be corrected with a few words', () => { const before = { text: 'search for my messages', place: null, asked: null, age: 9000 }; for (const t of ['No, in WhatsApp.', 'no, WhatsApp', 'not Google, WhatsApp', 'not in Opera, in WhatsApp', 'I said in WhatsApp', 'I meant WhatsApp', 'no, use WhatsApp']) assert.equal(run(t, { before }), 'find in WhatsApp:', t); for (const t of ['no', 'no stop', 'not bad', 'no, Notepad', 'no thanks']) assert.doesNotMatch(run(t, { before }), /find/, t); assert.equal(run('in WhatsApp', { before }), 'AI'); assert.equal(run('in WhatsApp', { before: { ...before, age: 2000 } }), 'find in WhatsApp:'); });
+T('their own work is looked for on this PC, and the words on a page on that page', {}, [
+  ['look for my homework', 'find in your files: homework'],
+  ['search for my science project', 'find in your files: science project'],
+  ['find my CV', 'find in your files: CV'],
+  ['search this page for price', 'find in this page: price'],
+  ['look through this document for the total', 'find in this page: total'],
+  ['search for homework help', 'open https://www.google.com/search?q=homework%20help'],
+]);

@@ -14,7 +14,7 @@ class Engine extends EventEmitter {
   line(t) { const v = this.hands.view || {}; return runs(v.exe, v.title) ? t.replace(/\n/g, ' ') : t; }
   ctx() {
     const v = this.hands.view || {}, t = performance.now(), b = this.before, l = this.last;
-    return { apps: this.hands.apps, windows: this.hands.windows, els: this.hands.els, title: v.title, exe: v.exe, country: this.hands.country, ai: !!this.brain, confirming: !!this.asking, before: b && t - b.t < (b.asked ? 15000 : 4000) ? b : null, last: l ? { ...l.place, age: t - l.t } : null };
+    return { apps: this.hands.apps, windows: this.hands.windows, els: this.hands.els, title: v.title, exe: v.exe, country: this.hands.country, ai: !!this.brain, confirming: !!this.asking, before: b && t - b.t < 15000 ? { ...b, age: t - b.t } : null, last: l ? { ...l.place, age: t - l.t } : null };
   }
 
   // --- session

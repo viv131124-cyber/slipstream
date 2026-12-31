@@ -88,9 +88,11 @@ function clause(raw, ctx) {
 const ASKING = /^(?:\W*(?:and|then|please|can you|could you)\W+)*(?:search|google|look up|look for)\b.*\b(?:how|what|why|when|where|who|which|ways?|tips)\b/i;
 // They went on after a search that has just been carried out ("... in WhatsApp"), or answer what was asked: both belong to the same sentence.
 const ON = /^(?:(?:no|nope|sorry|wait|i mean|i meant|i said|not (?:on |in )?\w+|actually|but)[\s,.]+)*(?=(?:in|on|inside|using|from|about|for|called|that says?|saying|mentioning)\b)/i;
+const REDO = /^(?:(?:no+|nope|nah|wrong|sorry|listen|not (?:that|this|there)(?: one)?|not (?:in |on |the )?\w+(?: gx| browser| chrome| edge)?|i (?:said|meant|mean|told you to))[\s,.!]+)+(?=(?:please |can you |could you )?(?:search|look|find)\b)/i, WRONG = /^(?:no+|nope|nah|not|wrong|sorry|actually|i (?:said|meant|mean))\b/i;
 function more(text, ctx) {
-  const b = ctx.before; if (!b) return null; const t = strip(text).replace(/[.!?]+$/, '');
+  const b = ctx.before; if (!b) return null; const t = strip(text).replace(/[.!?]+$/, ''); if (!b.asked && b.age > 4000 && !WRONG.test(t)) return null;
   if (ON.test(t)) { const s = look(b.text.replace(/[\s.,!?]+$/, '') + ' ' + t.replace(ON, ''), { ...ctx, before: null, in: b.place || null }); if (s && s.op !== 'tell' && !s.more) return { ...s, joined: true, pace: 'careful', said: b.text.replace(/[\s.,!?]+$/, '') + ' ' + t.replace(ON, '') }; }
+  const other = t.match(/^(?:(?:no+|nope|nah|wrong|sorry|actually|i (?:said|meant|mean)|not (?:in |on |the )?\w+(?: gx| browser| chrome| edge)?)[\s,.!]+)+(?:(?:use|try|with|it'?s) )?(.{2,30})$/i); if (other) { const p = named(other[1], ctx); if (p && p.kind !== 'web' && !NOLOOK.test(p.key)) { const s = look(`${b.text.replace(/[\s.,!?]+$/, '')} in ${other[1]}`, { ...ctx, before: null }); if (s && s.op !== 'tell' && !s.more) return { ...s, joined: true, pace: 'careful' }; } }  /* "no, WhatsApp", "not Google, WhatsApp" */
   if (b.asked === 'where') { const p = named(t, ctx) ; if (p && p.kind !== 'web') { const s = look(`${b.text.replace(/[\s.,!?]+$/, '')} in ${t}`, { ...ctx, before: null }); if (s && s.op !== 'tell') return { ...s, joined: true, pace: 'careful' }; } }
   if (b.asked === 'what' && b.place && t.split(' ').length <= 6 && !new RegExp(`^${VERB}\\b`, 'i').test(norm(t)) && !/^(?:what|why|how|who|where|when|which|is|are|do|does|can|could|will|would|should|the first|the last|the second|this|that|it|yes|no)\b/i.test(t)) { const c = norm(t); if (PH[c] || CONTROL[c] || YES.has(c) || NO.has(c) || best(c)) return null; const s = look(`search for ${t}`, { ...ctx, before: null, ai: false, in: b.place }); return s && { ...s, joined: true, pace: 'careful' }; }
   return null;
@@ -100,6 +102,7 @@ function parse(text, ctx = {}) {
   let rest = text.trim(); const steps = []; if (!rest) return { steps, rest: '', done: true };
   if (ctx.confirming) { const t = norm(strip(rest)) || norm(rest), r = norm(rest); if (NO.has(r) || NO.has(t)) return { steps: [{ op: 'answer', yes: false, pace: 'eager', label: 'No' }], rest: '', done: true }; if (YES.has(r) || YES.has(t)) return { steps: [{ op: 'answer', yes: true, pace: 'normal', label: 'Yes' }], rest: '', done: true }; }
   const late = more(rest, ctx); if (late) return { steps: [late], rest: '', done: true };
+  if (REDO.test(rest)) rest = rest.replace(REDO, '');  /* "No, look for my messages in WhatsApp" */
   // "left, left, down": quick runs of one-word commands without a breath in between
   const run = norm(rest).split(' '); if (run.length > 1 && run.length <= 12 && run.every((w) => PH[w] && PH[w].again)) return { steps: run.map((w) => ({ ...PH[w], pace: 'eager', words: 1 })), rest: '', done: true };
   if (ctx.last && !ctx.in && !NOLOOK.test(ctx.last.key) && ctx.last.age < (/^(?:and|then|and then|also)\b/i.test(rest) ? 9000 : 5000)) ctx = { ...ctx, in: ctx.last };  /* "open Spotify" ... "and search for lofi" */

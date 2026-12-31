@@ -57,6 +57,28 @@ inline std::string pressKeys(const std::string& combo, int repeat) {
   for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; }
   for (int r = 0; r < std::max(1, std::min(100, repeat)); r++) { if (stopped()) return "cancelled"; { Held h(combo); } if (r + 1 < repeat) waitMs(8); } return "";
 }
+// The box the letters go to: the window that has the keyboard, what kind it is, and the keyboard layout that is on there.
+struct Box { HWND h = nullptr; std::wstring kind, top; HKL keys = nullptr; };
+inline Box boxNow() {
+  Box b; HWND f = GetForegroundWindow(); DWORD th = GetWindowThreadProcessId(f, nullptr); GUITHREADINFO g{}; g.cbSize = sizeof g; b.h = f; if (GetGUIThreadInfo(th, &g) && g.hwndFocus) b.h = g.hwndFocus;
+  wchar_t c[96] = L""; GetClassNameW(b.h, c, 96); b.kind = c; c[0] = 0; GetClassNameW(f, c, 96); b.top = c; b.keys = GetKeyboardLayout(th); return b;
+}
+// Waits until a window has dealt with what was sent to it: it answers the first of these when it looks for its next message, and the second when it is done with that one.
+inline void rounds(HWND h, int n) { for (int i = 0; i < n; i++) { DWORD_PTR r; if (!SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 300, &r)) return; } }
+struct How { std::string way; double gap = 0; int rounds = 2; };
+inline std::string typeAs(const std::string& t, const How& how, const Box& b) {
+  std::wstring w; for (wchar_t c : u16(t)) if (c != L'\r') w += c;
+  if (how.way == "replace") { std::wstring s; for (wchar_t c : w) { if (c == L'\n') s += L'\r'; s += c; } DWORD_PTR r; return SendMessageTimeoutW(b.h, EM_REPLACESEL, TRUE, (LPARAM)s.c_str(), SMTO_ABORTIFHUNG, 3000, &r) ? "" : "the window did not answer"; }
+  auto send = [&](INPUT* i, int n) { for (int k = 0; k < n; k++) i[k].ki.dwExtraInfo = SLIP_MAGIC; SendInput(n, i, sizeof(INPUT)); };
+  auto packet = [&](const wchar_t* c, int n) { INPUT i[4]{}; for (int k = 0; k < n; k++) for (int u = 0; u < 2; u++) { INPUT& x = i[k * 2 + u]; x.type = INPUT_KEYBOARD; x.ki.wScan = c[k]; x.ki.dwFlags = KEYEVENTF_UNICODE | (u ? KEYEVENTF_KEYUP : 0); } send(i, n * 2); };
+  auto real = [&](wchar_t c) { SHORT s = VkKeyScanExW(c, b.keys); if (s == -1 || (s & 0x600) || (MapVirtualKeyExW(s & 0xFF, MAPVK_VK_TO_CHAR, b.keys) & 0x80000000)) return false; INPUT i[4]{}; int n = 0; auto add = [&](WORD vk, bool up) { INPUT& x = i[n++]; x.type = INPUT_KEYBOARD; x.ki.wVk = vk; x.ki.wScan = (WORD)MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, b.keys); x.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0; }; if (s & 0x100) add(VK_LSHIFT, false); add(s & 0xFF, false); add(s & 0xFF, true); if (s & 0x100) add(VK_LSHIFT, true); send(i, n); return true; };
+  for (size_t i = 0; i < w.size(); i++) {
+    if (stopped()) return "cancelled"; wchar_t c = w[i]; int n = c >= 0xD800 && c < 0xDC00 && i + 1 < w.size() ? 2 : 1;
+    if (c == L'\n' || c == L'\t') { Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); } else if (how.way == "char") PostMessageW(b.h, WM_CHAR, c, 1); else if (how.way != "keys" || !real(c)) packet(&w[i], n);
+    if (n == 2) i++; if (how.gap > 0) waitMs(how.gap); if (how.rounds > 0) rounds(b.h, how.rounds);
+  }
+  return "";
+}
 inline std::string typeText(const std::string& t, double cps) {
   std::wstring w = u16(t); std::vector<INPUT> in; double gap = cps > 0 ? 1000.0 / cps : 0; int inBurst = 0;
   auto uni = [&](wchar_t c, bool up) { INPUT i{}; i.type = INPUT_KEYBOARD; i.ki.wScan = c; i.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0); i.ki.dwExtraInfo = SLIP_MAGIC; in.push_back(i); };
