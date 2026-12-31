@@ -18,7 +18,7 @@ const WHOLE = 650;
 
 class Voice {
   // h: { ctx() , fire(step), typeStart(), typeMore(text), typeFix(back, text), typeEnd(), think(text, {hold}), release(text), drop(), consume(t), heard(text, final), now() }
-  constructor(h) { this.h = h; this.slow = 1; this.clear(); this.typed = null; this.saidT = 0; }
+  constructor(h) { this.h = h; this.slow = 1; this.cuts = 0; this.cutT = -1e9; this.spent = 0; this.clear(); this.typed = null; this.saidT = 0; }
   clear() { this.hist = []; this.fired = []; this.prefix = ''; this.spec = null; this.waitT = 0; this.lastText = ''; this.lastAt = 0; this.words = []; }
   full(t) { return (this.prefix + ' ' + t).trim(); }
   // What the words mean. After "click Compose" the list of what is on the screen is made anew, and the same words are read once more: they still mean the click that has been done, not another one, even when the button is gone by now.
@@ -27,7 +27,13 @@ class Voice {
     const q = parse(text, this.then); return this.fired.every((f, i) => q.steps[i] && sig(q.steps[i]) === f) ? q : p;
   }
 
+  // These words have been dealt with. The listener works in a process of its own: it may be in the middle of reading them once more, or have done so already. What it says carries the number of times it has been told to forget something, so that can be told.
+  cut(t) { this.cuts++; this.cutT = this.h.now(); this.spent = t; this.h.consume(t); }
+  // An old reading: nothing in it is new. Only the end of a phrase is not read again, so of that what comes after the words that are done with is kept.
+  late(e) { if (!/^(?:final|commit)$/.test(e.type)) return null; const w = (e.words || []).filter((x) => x.t >= this.spent - 0.03); return w.length ? { ...e, words: w, text: w.map((x) => x.w).join(' ') } : null; }
+
   on(e) {
+    if (e.cut !== undefined && e.cut !== this.cuts) { if (this.h.now() - this.cutT > 4000) this.cuts = e.cut; /* it has been started afresh */ else { const l = this.late(e); if (!l) { if (e.type === 'final') { this.endType(); this.clear(); } return; } e = l; } }
     if (e.type === 'partial') this.partial(e); else if (e.type === 'pause') this.pause(e); else if (e.type === 'final') this.final(e); else if (e.type === 'commit') this.prefix = this.full(e.text);
     else if (e.type === 'speech') { if (e.on) { if (!this.keep) this.clear(); this.keep = false; } else { this.hist = []; this.fired = []; } }
   }
@@ -61,8 +67,8 @@ class Voice {
   // Forget audio that has been acted on, at a point where that cannot cut a word in half.
   settle(e, p) {
     if (!this.fired.length || this.typed !== null) return; const all = this.fired.length >= p.steps.length; if (!all) return;
-    if (p.rest) { const k = e.words.length - count(p.rest); const w = e.words[k]; if (w && k > 0) { this.h.consume(Math.max(0, w.t - 0.06)); this.after = [...(this.after || []), ...this.fired].slice(-6); this.fired = []; this.hist = []; } }
-    else if (e.quiet >= 50 || e.end) { this.h.consume(e.at); this.fired = []; this.hist = []; this.lastText = ''; }
+    if (p.rest) { const k = e.words.length - count(p.rest); const w = e.words[k]; if (w && k > 0) { this.cut(Math.max(0, w.t - 0.06)); this.after = [...(this.after || []), ...this.fired].slice(-6); this.fired = []; this.hist = []; } }
+    else if (e.quiet >= 50 || e.end) { this.cut(e.at); this.fired = []; this.hist = []; this.lastText = ''; }
   }
   // "type ..." is written while it is being spoken: words count as settled once two readings agree and newer words follow them.
   dictate(s, e, before, closing) {
@@ -91,7 +97,7 @@ class Voice {
     if (this.lastText && silent >= 110 && !this.spec) { const h = this.hist[this.hist.length - 1]; if (h && !h.p.rest && h.p.steps.length) { const s = h.p.steps[h.p.steps.length - 1]; const hush = this.hush(s), need = s.op === 'type' ? 200 : s.pace === 'whole' ? WHOLE * this.slow : s.pace === 'careful' ? 260 : Math.max(150, hush); if (silent >= need && (quiet >= (hush || 120) || silent >= need + 200)) { this.act({ text: this.lastText, words: this.words, at: this.lastAt + 0.3, quiet: silent, silent, end: s.op !== 'type' }, h.p, h); return true;  /* dictation ends with the phrase itself, not here: whatever is not written yet is written now, and nothing twice */ } } }
     return false;
   }
-  finishNow() { const t = this.spec; this.h.heard(t, true); this.h.release(t); this.h.consume(this.h.now() / 1000 + 1e6); this.clear(); }
+  finishNow() { const t = this.spec; this.h.heard(t, true); this.h.release(t); this.cut(this.h.now() / 1000 + 1e6); this.clear(); }
   final(e) {
     const h = this.hist[this.hist.length - 1]; const text = h && h.second ? h.text : h && h.weak && count(e.text || '') <= 1 ? h.weak : (e.text || '').trim(); if (text) { const p = this.read(text); const ev = { text, words: e.words, at: Infinity, quiet: 999, silent: 999, end: true }; if (p.done) this.act(ev, p, { p, sigs: p.steps.map(sig) }); else { if (p.steps.length) this.act(ev, p, { p, sigs: p.steps.map(sig) }); const t = this.full(p.steps.length ? p.rest : text); if (!this.spec || norm(this.spec) !== norm(this.full(text))) { if (this.spec) this.h.drop(); this.h.think(t, { hold: false }); } this.h.heard(t, true); this.h.release(t); } }
     this.endType(); this.clear();
