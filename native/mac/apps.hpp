@@ -112,6 +112,10 @@ inline std::string windowDo(uint32_t id, pid_t p, const std::string& what) {
   if (what == "close" || what == "quit") { auto b = axGet(w.p, kAXCloseButtonAttribute); if (isEl(b.p) && AXUIElementPerformAction((AXUIElementRef)b.p, kAXPressAction) == kAXErrorSuccess) return ""; if (!toFront(id, p)) return "that window cannot be closed"; return pressKeys("cmd+w", 1); }
   if (what == "minimize" || what == "min") return AXUIElementSetAttributeValue(w.p, kAXMinimizedAttribute, kCFBooleanTrue) == kAXErrorSuccess ? "" : "that window cannot be minimized"; const bool full = axYes(axGet(w.p, CFSTR("AXFullScreen")).p);
   if (what == "restore") { if (axYes(axGet(w.p, kAXMinimizedAttribute).p)) { AXUIElementSetAttributeValue(w.p, kAXMinimizedAttribute, kCFBooleanFalse); return ""; } if (full) { AXUIElementSetAttributeValue(w.p, CFSTR("AXFullScreen"), kCFBooleanFalse); return ""; } RECT r; { std::lock_guard<std::mutex> l(g_wasM); auto i = g_was.find(id); if (i == g_was.end()) return ""; r = i->second; g_was.erase(i); } return setFrame(w.p, p, r) ? "" : "that window cannot be moved"; }
+  if (what == "fit") {  // onto the part of the screen that is free, as far as it fits; it stays as big as it is if it can
+    RECT a; if (full || !workArea(now, a)) return "it is on the screen already"; const int W = std::min(now.right - now.left, a.right - a.left), H = std::min(now.bottom - now.top, a.bottom - a.top), x = std::max((int)a.left, std::min((int)now.left, (int)a.right - W)), y = std::max((int)a.top, std::min((int)now.top, (int)a.bottom - H));
+    if (x == now.left && y == now.top && W == now.right - now.left && H == now.bottom - now.top) return "it is on the screen already"; return setFrame(w.p, p, {x, y, x + W, y + H}) ? "" : "that window cannot be moved";
+  }
   if (full) { AXUIElementSetAttributeValue(w.p, CFSTR("AXFullScreen"), kCFBooleanFalse); waitOrCancel(900); } RECT a; if (!workArea(now, a)) return "no screen"; RECT t = a; const int mx = (a.left + a.right) / 2, my = (a.top + a.bottom) / 2; if (what == "left") t.right = mx; else if (what == "right") t.left = mx; else if (what == "top") t.bottom = my; else if (what == "bottom") t.top = my; else if (what != "maximize" && what != "max") return "unknown window action"; keep(); return setFrame(w.p, p, t) ? "" : "that window cannot be moved";
 }
 inline bool isMax(const Win& w) { RECT a; return workArea(w.r, a) && std::abs(w.r.left - a.left) < 8 && std::abs(w.r.right - a.right) < 8 && std::abs(w.r.top - a.top) < 8 && w.r.bottom >= a.bottom - 24; }
@@ -134,6 +138,14 @@ inline bool inTheWay(int n, POINT p, Win& now, uint32_t& meant, pid_t& whose) {
 // Clears the way for a click. Says what is in it if that did not work.
 inline std::string clearWay(int n, POINT p) {
   Win over; uint32_t meant; pid_t whose; if (!inTheWay(n, p, over, meant, whose)) return ""; if (meant && toFront(meant, whose)) for (int k = 0; k < 40 && !stopped(); k++) { if (!inTheWay(n, p, over, meant, whose)) return ""; waitMs(6); } if (stopped()) return "cancelled"; return "covered: " + (over.title.empty() ? tidyName(over.exe) : over.title);
+}
+// A thing out of the list belongs to the window that was in front. What is always on top (the Dock, the menu bar, a small floating window) may lie over it, and a window can reach out of the screen.
+// Then another spot of the thing is taken, one that can be seen: never the Dock instead. 1: the middle is fine, or nobody can say. 2: another spot, in p. 0: nothing of it can be seen, and `over` is there instead (empty: it is outside the screen).
+inline int openSpot(int n, const RECT& b, POINT& p, std::string& over) {
+  over.clear(); uint32_t f = 0; pid_t pid = 0; if (n > 0) { std::lock_guard<std::mutex> l(g_topsM); for (auto& x : g_tops) if (x.n == n) { f = x.front; pid = x.pid; break; } } if (!f) return 1; const auto v = rawWindows();
+  auto good = [&](POINT q) { CGDirectDisplayID d = 0; uint32_t c = 0; if (CGGetDisplaysWithPoint(CGPointMake(q.x + 0.5, q.y + 0.5), 1, &d, &c) != kCGErrorSuccess || !c) return false; const Win* w = topNow(v, q); if (!w || w->layer == 0 || w->id == f || w->pid == pid || w->pid == g_us) return true; over = w->exe == "Dock" ? "the Dock" : w->title.empty() ? tidyName(w->exe) : w->title; return false; };
+  if (good(p)) return 1; const int w = b.right - b.left, h = b.bottom - b.top; const POINT mid = p; std::vector<POINT> l; for (int i = 1; i < 12; i++) for (int k = 1; k < 8; k++) l.push_back({b.left + w * i / 12, b.top + h * k / 8});
+  auto far = [&](const POINT& q) { return std::hypot((double)(q.x - mid.x), (double)(q.y - mid.y)); }; std::sort(l.begin(), l.end(), [&](const POINT& a, const POINT& c) { return far(a) < far(c); }); for (auto& q : l) if (good(q)) { p = q; return 2; } return 0;
 }
 // Text and keys for the window that was clicked into. Another one may have come up since; right after a click it can take a moment until the right one has the keyboard.
 inline bool elsewhere(uint32_t must) { if (!must) return false; const pid_t p = pidOfWindow(must); if (!p) return false; for (int k = 0; k < 60 && !stopped(); k++) { if (activePid() == p) return false; waitMs(5); } return !stopped(); }
