@@ -13,6 +13,9 @@ const flat = (t) => String(t).normalize('NFC').toLowerCase().replace(/[“”„
 function same(got, want) { const g = flat(got), w = flat(want); if (!w || g.includes(w)) return true; if (digits(w) && !digits(g).includes(digits(w)) && amount(g) !== amount(w)) return false; const end = g.slice(-(w.length + 2)); return dist(end, w) <= Math.floor(w.length * 0.25) + (g.length > w.length ? 2 : 0); }
 const cut = (t) => { const s = String(t).replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 58) + '…' : s; };
 
+// Could this window be showing what a link leads to?
+const shows = (w, target = '') => (/^https?:/i.test(target) ? BROWSER.test(w.exe) : /^ms-settings:/i.test(target) ? /^(?:SystemSettings|ApplicationFrameHost)\.exe$/i.test(w.exe) : /^(?:[a-z]:[\\/]|%)/i.test(target) && /^explorer\.exe$/i.test(w.exe));
+
 class Hands {
   constructor(link, { size = [1280, 800], onCursor = () => {}, log = () => {} } = {}) {
     this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.ripe = new Set();
@@ -30,7 +33,7 @@ class Hands {
   // The current screen: a small picture plus the list of things on it. Reuses the last one when nothing has changed since.
   // The picture and the name of the window are there at once. The list of a heavy page can take most of a second: whoever asks for the screen waits for it a little, not for all of it, and it is added as soon as it comes.
   look(force) {
-    if (this.pending && !force) { const p = this.pending; return this.arrived(5000).then(() => this.look(this.pending === p)); } if (!force && this.view && !this.dirty) return this.listed(this.view); if (this.busyLook && !force) return this.busyLook.then((v) => this.listed(v)); this.dirty = false; const t = performance.now();
+    if (this.pending && !force) { const p = this.pending; return this.arrived(5000).then(() => this.look(this.pending === p)); } if (this.busyLook && !force) return this.busyLook.then((v) => this.listed(v));  /* first of all: until the new picture is there, the last one is out of date */ if (!force && this.view && !this.dirty) return this.listed(this.view); this.dirty = false; const t = performance.now();
     const p = (async () => {
       const ui = this.scan(), shot = await this.link.request({ op: 'shot', w: this.size[0], h: this.size[1], q: 0.7 }); if (!shot.ok) throw new Error(shot.err || 'no picture'); const known = shot.title !== undefined, was = this.view || {}; if (known && (await this.follow(shot))) return this.look(true);
       const v = { img: shot.img, w: shot.w, h: shot.h, k: shot.sw / shot.w, ox: shot.ox + shot.sx, oy: shot.oy + shot.sy, t: performance.now(), ms: Math.round(performance.now() - t), els: [], title: known ? shot.title : was.title, exe: known ? shot.exe : was.exe, hwnd: known ? shot.hwnd : was.hwnd, admin: known ? shot.admin : was.admin }; v.list = listThings([], () => null);
@@ -107,10 +110,11 @@ class Hands {
   // `app`: the installed app that is being opened. A slow one gets time to come: what is meant for it must never go into the window that is still in front.
   opening(app) { const f = this.windows.find((w) => w.front), a = app && this.apps.find((x) => x.a === app); return (this.pending = { hwnd: f && f.hwnd, title: f && f.title, t: performance.now(), app: a && { key: base(a.n), name: a.n }, had: new Set(this.windows.map((w) => w.hwnd)) }); }
   // Has it come? A window that looks like the one that was asked for counts at once. Any other one gets a moment to turn out to be something else that came to the front, longer if it was open before.
+  // Often it is in front already, with the same name as before: the same site once more, or another page of the settings. Then it is enough that the screen has changed.
   async there(p, limit) {
     let odd = 0; for (;;) {
-      if (this.pending !== p) return false; const f = (await this.refreshWindows()).find((w) => w.front), t = performance.now(), age = t - p.t, other = !!f && (f.hwnd !== p.hwnd || f.title !== p.title), its = !!f && !!p.app && isIn(f, p.app);
-      if (its ? other || age > 600 : other && !p.app) return true; if (!other) odd = 0; else if (t - (odd = odd || t) > (p.had.has(f.hwnd) ? 2500 : 400)) return true;
+      if (this.pending !== p) return false; const f = (await this.refreshWindows()).find((w) => w.front), t = performance.now(), age = t - p.t, other = !!f && (f.hwnd !== p.hwnd || f.title !== p.title), its = !!f && (p.app ? isIn(f, p.app) : shows(f, p.target));
+      if (its ? other || age > (this.changeT > p.t ? 500 : 1200) : other && !p.app) return true; if (!other) odd = 0; else if (t - (odd = odd || t) > (p.had.has(f.hwnd) ? 2500 : 400)) return true;
       if (age > limit || !this.alive) return false; await sleep(30);
     }
   }
@@ -123,7 +127,7 @@ class Hands {
   // The same for something that is meant for the new window. It must not go anywhere else: not if nothing opened, and not if they stopped it meanwhile.
   async reach(must) { const p = this.pending, n = this.jobN; if (!this.halt) { let k; this.halt = { p: new Promise((r) => { k = r; }) }; this.halt.k = k; } const ok = await Promise.race([this.arrived(), this.halt.p]); if (this.jobN !== n || !this.alive) throw Object.assign(new Error('cancelled'), { quiet: true }); if (this.pending && this.pending !== p) return this.reach(must); if (!ok && must && (p.app || p.failed)) throw Object.assign(new Error((p.app ? p.app.name : 'that') + ' did not open'), { known: true }); }
   // Opens something. If that fails, what was meant for it is not done either.
-  async start(m) { const p = this.pending; try { return await this.req(m); } catch (e) { this.lost(p); throw e; } }
+  async start(m) { const p = this.pending; if (p) p.target = m.target; try { const r = await this.req(m); this.arrived(); return r; } catch (e) { this.lost(p); throw e; } }
   lost(p) { if (!p || this.pending !== p) return; p.failed = true; p.come = Promise.resolve(false); setTimeout(() => { if (this.pending === p) this.pending = null; }, 4000); }
   // A place by its name, as the AI gives it: an app, a site, a folder or an address.
   async place(what) {
@@ -144,7 +148,7 @@ class Hands {
     switch (a.op) {
       case 'click': case 'hover': { const p = a.el ? { x: a.el.x + a.el.w / 2 | 0, y: a.el.y + a.el.h / 2 | 0 } : await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, a.op === 'click'); if (a.op === 'hover') return this.req({ op: 'move', x: p.x, y: p.y, ms: 0 }); return this.req({ op: 'click', x: p.x, y: p.y, button: a.button || 'left', count: a.count || 1, mods: a.mods || '', back: this.keepPointer && !a.stay }); }
       case 'type': return this.proof(a.text, await this.write(a.text, { deliberate: 60, balanced: 180 }[this.speed] || 0, { unseen: a.unseen }));
-      case 'fill': { const p = await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, true); await this.req({ op: 'click', x: p.x, y: p.y, button: 'left', count: 1, mods: '' }); await sleep(25); await this.req({ op: 'keys', combo: 'ctrl+a', repeat: 1 }); if (!a.text) return this.req({ op: 'keys', combo: 'delete', repeat: 1 }); return this.proof(a.text, await this.write(a.text, 0), true); }
+      case 'fill': { const p = await this.spot(v, a.at); if (!p) throw this.missing(a.at); await this.arrive(p, true); const c = await this.req({ op: 'click', x: p.x, y: p.y, button: 'left', count: 1, mods: '', into: true }); if (c.in === false) throw Object.assign(new Error('the keyboard did not go into that box, so nothing was typed'), { known: true });  /* or the text of another box would be replaced */ if (c.in === undefined) await sleep(25); await this.req({ op: 'keys', combo: 'ctrl+a', repeat: 1 }); if (!a.text) return this.req({ op: 'keys', combo: 'backspace', repeat: 1, inText: true });  /* not Delete, and only in a text box: in a list of files that would be the end of all of them */ return this.proof(a.text, await this.write(a.text, 0), true); }
       case 'keys': return this.req({ op: 'keys', combo: a.combo, repeat: a.repeat || 1 });
       case 'hold': return this.req({ op: 'hold', combo: a.combo, ms: a.ms });
       case 'scroll': { let p = a.at && v ? await this.spot(v, a.at) : null; if (!p && v && v.ow) p = v.ow; const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[a.dir]; if (p) this.onCursor({ x: p.x, y: p.y, ms: 110 }); return this.req({ op: 'scroll', ...(p ? { x: p.x, y: p.y } : {}), dx: d[0] * a.n, dy: d[1] * a.n, gap: 5 }); }

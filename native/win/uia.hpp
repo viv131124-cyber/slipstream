@@ -123,6 +123,19 @@ struct Focus {
     Com<IUIAutomationElement> f; if (!a || FAILED(a->GetFocusedElement(f.out())) || !f) return false; CONTROLTYPEID t = 0; f->get_CurrentControlType(&t); if (t == UIA_EditControlTypeId || t == UIA_DocumentControlTypeId) return true;
     VARIANT v; VariantInit(&v); bool y = SUCCEEDED(f->GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId, &v)) && v.vt == VT_BOOL && v.boolVal; VariantClear(&v); return y;
   }
+  // Does this thing take text? A web page is a document as well, but one to read.
+  static bool takesText(IUIAutomationElement* f) {
+    CONTROLTYPEID t = 0; f->get_CurrentControlType(&t); if (t == UIA_EditControlTypeId || t == UIA_ComboBoxControlTypeId) return true; auto yes = [&](PROPERTYID p) { VARIANT v; VariantInit(&v); bool y = SUCCEEDED(f->GetCurrentPropertyValue(p, &v)) && v.vt == VT_BOOL && v.boolVal; VariantClear(&v); return y; };
+    return yes(UIA_IsTextPatternAvailablePropertyId) && !(yes(UIA_IsValuePatternAvailablePropertyId) && yes(UIA_ValueIsReadOnlyPropertyId));
+  }
+  bool inText() { Com<IUIAutomationElement> f; return a && SUCCEEDED(a->GetFocusedElement(f.out())) && f && takesText(f.p); }
+  // After a click at p that was meant for a text box: is the keyboard there now? 1: yes. 0: no, it is still in the box where it was before (`was`). -1: the program does not say.
+  int entered(IUIAutomationElement* was, POINT p, double most) {
+    const bool text = was && takesText(was); int none = 0; for (double t0 = nowMs(); !stopped();) {
+      Com<IUIAutomationElement> f; if (!a || FAILED(a->GetFocusedElement(f.out())) || !f) { if (++none > 2) return -1; waitMs(15); continue; } RECT q{}; f->get_CurrentBoundingRectangle(&q); BOOL same = FALSE; if (was && FAILED(a->CompareElements(was, f.p, &same))) same = FALSE;
+      if (takesText(f.p) && (!same || PtInRect(&q, p))) return 1; if (nowMs() - t0 > most) return same && text ? 0 : -1; waitMs(12);
+    } return -1;
+  }
   // A program that has just been opened shows its window before it can take any text. Waits for that, so that the first letters are not lost; programs that never say so get them after `most` ms.
   void ready(double most) { double t0 = nowMs(); while (!stopped() && !writable() && nowMs() - t0 < most) waitMs(20); }
   // What is at this point? The innermost thing there may only be the words on a button, so it looks at what is around it too.
