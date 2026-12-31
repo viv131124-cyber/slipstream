@@ -62,7 +62,7 @@ function look(said, ctx = {}) {
   if (find) return null; if (ctx.ai && /^(?:my|our) /i.test(r)) return null; const f = inFront(ctx); if (f) return ctx.ai ? null : build(f, r, ctx, 'whole'); return build({ kind: 'web' }, r, ctx, 'whole');
 }
 // "lofi beats" is a word the recognizer does not know: it writes "low fiber beets". Where music is kept, that is what it means.
-const LOFI = "(?:lo+w?|lof|loaf)[- ]?(?:f[iy]e?|five|fib(?:er|re|e)s?|fits?)|lof[iy]e?|loafy|lowf[iy]", LOFI_AND = new RegExp(`\\b(?:${LOFI})(?:['’]?s)? (be[ae]?[tdkrg]s?|be[iy]gs?|b[ei]gs?|music|radio|hip ?hop|playlist|mix|songs?|girl|jazz|piano|study|sleep|chill)\\b`, 'i'), LOFI_ONLY = new RegExp(`^(?:${LOFI})(?:['’]?s)?$`, 'i');
+const LOFI = "(?:lo+w?|lof|loaf)[- ]?(?:f[iy]e?|five|fib(?:er|re|e)s?|fits?)|lof[iy]e?|loafy|lowf[iy]|l\\.?f\\.?[iy]\\.?", LOFI_AND = new RegExp(`\\b(?:${LOFI})(?:['’]?s)? (be[ae]?[tdkrg]s?|bees|be[iy]gs?|b[ei]gs?|music|radio|hip ?hop|playlist|mix|songs?|girl|jazz|piano|study|sleep|chill)\\b`, 'i'), LOFI_ONLY = new RegExp(`^(?:${LOFI})(?:['’]?s)?$`, 'i');
 const spell = (t, p) => (HOLDS.music.includes(p.key) ? t.replace(LOFI_AND, (m, w) => 'lofi ' + (/^b/i.test(w) ? 'beats' : w)).replace(LOFI_ONLY, 'lofi') : t);
 function build(place, what, ctx, pace) {
   what = spell(what, place);

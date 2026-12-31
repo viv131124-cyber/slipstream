@@ -49,14 +49,14 @@ struct Eye {
   // One look at the screen. Returns true when something changed.
   bool look(int ms) {
     int r = cap.grab(ms); if (r <= 0) { if (!cap.dxgi && ms > 0) waitMs(std::min(ms, 12)); return false; }
-    const double t = cap.cur.t; Sig s = Sig::of(cap.cur); RECT b{Sig::GW, Sig::GH, 0, 0}; std::vector<int> ch; int n = s.each(sig, [&](int i) { ch.push_back(i); moving.hit(i, t); LONG x = i % Sig::GW, y = i / Sig::GW; b.left = std::min(b.left, x); b.top = std::min(b.top, y); b.right = std::max(b.right, x + 1); b.bottom = std::max(b.bottom, y + 1); }); const bool all = n > (int)ch.size(); if (all) b = {0, 0, Sig::GW, Sig::GH};
+    const double t = cap.cur.t; Sig s = Sig::of(cap.cur); RECT b{Sig::GW, Sig::GH, 0, 0}; std::vector<int> ch; int n = s.each(sig, [&](int i) { ch.push_back(i); moving.hit(i, t); LONG x = i % Sig::GW, y = i / Sig::GW; b.left = std::min(b.left, x); b.top = std::min(b.top, y); b.right = std::max(b.right, x + 1); b.bottom = std::max(b.bottom, y + 1); }); const bool all = n > (int)ch.size(); if (all) b = {0, 0, Sig::GW, Sig::GH}; moving.update(t);
     sig = std::move(s); { std::lock_guard<std::mutex> l(g_sigM); g_sigNow = sig; } if (n <= 1) return false; lastChange = t; lastCells = n;
     auto counts = [&](double acted) { int k = 0; for (int i : ch) if (!moving.at(i, t, acted) && ++k > 1) return true; return all; }; const bool calm = counts(t); if (calm) lastCalm = t; for (auto& w : waits) if (counts(w.acted)) w.last = t;
     if (watch && (calm ? t - toldCalm > 40 : t - toldT > 120)) { toldT = t; if (calm) toldCalm = t; RECT a = area(); int w = a.right - a.left, h = a.bottom - a.top; g_out.json(W().k("ev").v("change").k("calm").v(calm).k("cells").v(n).k("x").v((int)(b.left * w / Sig::GW)).k("y").v((int)(b.top * h / Sig::GH)).k("w").v((int)((b.right - b.left) * w / Sig::GW)).k("h").v((int)((b.bottom - b.top) * h / Sig::GH)).done()); }
     return true;
   }
   void checkWaits() {
-    double t = nowMs(); for (size_t i = 0; i < waits.size();) { auto& s = waits[i]; if (!s.seen) { int k = 0; const int n = sig.each(s.base, [&](int c) { if (!moving.at(c, t, s.acted)) k++; }); if (n == Sig::GW * Sig::GH || k >= s.need) s.seen = true; } double since = t - (s.seen ? s.last : std::max(s.last, s.t0)); bool quiet = since >= s.quiet && (s.seen || t - s.t0 >= s.after), late = t - s.t0 >= s.max;
+    double t = nowMs(); if (!waits.empty()) moving.update(t); for (size_t i = 0; i < waits.size();) { auto& s = waits[i]; if (!s.seen) { int k = 0; const int n = sig.each(s.base, [&](int c) { if (!moving.at(c, t, s.acted)) k++; }); if (n == Sig::GW * Sig::GH || k >= s.need) s.seen = true; } double since = t - (s.seen ? s.last : std::max(s.last, s.t0)); bool quiet = since >= s.quiet && (s.seen || t - s.t0 >= s.after), late = t - s.t0 >= s.max;
       if (quiet || late) { W w; w.k("ok").v(true).k("changed").v(s.seen).k("settled").v(quiet).k("ms").v(t - s.t0); reply(s.id, w); waits.erase(waits.begin() + i); } else i++; }
   }
   // Every frame while something is being waited for, about 30 a second while a session is on, and next to nothing otherwise.

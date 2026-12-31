@@ -104,10 +104,18 @@ struct Sig {
 };
 // A video, an advert or a spinner never stops moving, and with one of them on the screen nothing would ever count as settled. So a place that keeps changing without a break is left out:
 // after half a second if it was moving before we did anything, later if it only began then, because that may be the sign that something is loading.
+// The edges and the calm parts of a moving picture change only now and then, so everything close to steady movement belongs to it.
 struct Moving {
-  struct Cell { double since = 0, last = -1e12; int n = 0; }; std::vector<Cell> c = std::vector<Cell>(Sig::GW * Sig::GH);
+  static const int N = Sig::GW * Sig::GH, ROUND = 4; static constexpr double NEVER = 1e18;
+  struct Cell { double since = 0, last = -1e12; int n = 0; }; std::vector<Cell> c = std::vector<Cell>(N); std::vector<double> from = std::vector<double>(N, NEVER), row = from; bool any = false;
   void hit(int i, double t) { Cell& k = c[i]; if (t - k.last > 260) { k.since = t; k.n = 0; } k.last = t; k.n++; }
-  bool at(int i, double t, double acted) const { const Cell& k = c[i]; return k.n >= 6 && t - k.last < 260 && k.last - k.since >= (k.since < acted - 60 ? 500 : 1200); }
+  // Since when each place has been part of something that moves all the time.
+  void update(double t) {
+    any = false; for (int i = 0; i < N; i++) { const Cell& k = c[i]; const bool m = k.n >= 6 && t - k.last < 260 && k.last - k.since >= 500; from[i] = m ? k.since : NEVER; any = any || m; } if (!any) return;
+    for (int y = 0; y < Sig::GH; y++) for (int x = 0; x < Sig::GW; x++) { double m = NEVER; for (int q = std::max(0, x - ROUND); q <= std::min(Sig::GW - 1, x + ROUND); q++) m = std::min(m, from[y * Sig::GW + q]); row[y * Sig::GW + x] = m; }
+    for (int y = 0; y < Sig::GH; y++) for (int x = 0; x < Sig::GW; x++) { double m = NEVER; for (int q = std::max(0, y - ROUND); q <= std::min(Sig::GH - 1, y + ROUND); q++) m = std::min(m, row[q * Sig::GW + x]); from[y * Sig::GW + x] = m; }
+  }
+  bool at(int i, double t, double acted) const { return any && from[i] < NEVER && (from[i] < acted - 60 || t - from[i] >= 1200); }
 };
 
 // Area-average downscale (keeps small text readable), BGRA -> BGR.
