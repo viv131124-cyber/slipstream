@@ -11,14 +11,14 @@ inline bool overUs(POINT p) { std::lock_guard<std::mutex> l(g_boxM); for (auto& 
 inline bool isOurs(POINT p) { if (overUs(p)) return true; const uint32_t id = hitAt(p); return id && pidOfWindow(id) == g_us; }
 
 struct Watch {
-  std::thread th; CFRunLoopRef loop = nullptr; CFMachPortRef tap = nullptr; std::atomic<bool> up{false}, over{false}; POINT last{-1, -1}; bool had = false; double moved = 0, movedT = 0, lastEsc = 0; bool tabDown = false, escDown = false;
+  std::thread th; CFRunLoopRef loop = nullptr; CFMachPortRef tap = nullptr, out = nullptr; std::atomic<bool> up{false}, over{false}; POINT last{-1, -1}; bool had = false; double moved = 0, movedT = 0, lastEsc = 0; bool tabDown = false, escDown = false;
 
   void user(const char* kind) {
     const double t = nowMs(); g_lastUser = t; if (!g_agentBusy) return; stopAll(); g_agentBusy = false;  // stop at once, here, without waiting for the app
     g_out.json(W().k("ev").v("user").k("kind").v(kind).done());
   }
   CGEventRef on(CGEventType t, CGEventRef e) {
-    if (t == kCGEventTapDisabledByTimeout || t == kCGEventTapDisabledByUserInput) { if (tap) CGEventTapEnable(tap, true); return e; } const bool ours = CGEventGetIntegerValueField(e, kCGEventSourceUserData) == SLIP_MAGIC; const CGPoint c = CGEventGetLocation(e); const POINT p{(LONG)std::lround(c.x), (LONG)std::lround(c.y)};
+    if (t == kCGEventTapDisabledByTimeout || t == kCGEventTapDisabledByUserInput) { if (tap) CGEventTapEnable(tap, true); return e; } const bool ours = ourMark(CGEventGetIntegerValueField(e, kCGEventSourceUserData)); const CGPoint c = CGEventGetLocation(e); const POINT p{(LONG)std::lround(c.x), (LONG)std::lround(c.y)};
     switch (t) {
       case kCGEventMouseMoved: case kCGEventLeftMouseDragged: case kCGEventRightMouseDragged: case kCGEventOtherMouseDragged:
         if (ours) { last = p; had = true; moved = 0; return e; } { const double n = nowMs(); if (n - movedT > 250) moved = 0; movedT = n; if (had) moved += std::abs(p.x - last.x) + std::abs(p.y - last.y); last = p; had = true; if (moved > 24) { moved = 0; user("move"); } } return e;  // a nudge of the desk is not a takeover
@@ -34,11 +34,13 @@ struct Watch {
       default: return e;
     }
   }
+  // Our own keys on their way out of the system, right before the program gets them.
+  static CGEventRef leaving(CGEventTapProxy, CGEventType t, CGEventRef e, void* w) { if (t == kCGEventTapDisabledByTimeout || t == kCGEventTapDisabledByUserInput) { auto o = (Watch*)w; if (o->out) CGEventTapEnable(o->out, true); return e; } const int64_t u = CGEventGetIntegerValueField(e, kCGEventSourceUserData); if (ourMark(u) && (u >> 32) > g_passed) g_passed = u >> 32; return e; }
   static CGEventRef cb(CGEventTapProxy, CGEventType t, CGEventRef e, void* w) { return ((Watch*)w)->on(t, e); }
   void start() {
     th = std::thread([this] { quick(); loop = CFRunLoopGetCurrent(); const CGEventMask m = CGEventMaskBit(kCGEventMouseMoved) | CGEventMaskBit(kCGEventLeftMouseDragged) | CGEventMaskBit(kCGEventRightMouseDragged) | CGEventMaskBit(kCGEventOtherMouseDragged) | CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown) | CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventScrollWheel) | CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp);
       while (!over) { tap = CGEventTapCreate(kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, m, cb, this); if (tap) break; if (!over) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, false), waitMs(over ? 0 : 400); }  // not allowed yet: they may be in the settings right now
-      if (!tap) return; CFRunLoopSourceRef s = CFMachPortCreateRunLoopSource(nullptr, tap, 0); CFRunLoopAddSource(loop, s, kCFRunLoopCommonModes); CGEventTapEnable(tap, true); up = true; while (!over) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, false); CGEventTapEnable(tap, false); CFRelease(s); CFMachPortInvalidate(tap); CFRelease(tap); });
+      if (!tap) return; CFRunLoopSourceRef s = CFMachPortCreateRunLoopSource(nullptr, tap, 0); CFRunLoopAddSource(loop, s, kCFRunLoopCommonModes); CGEventTapEnable(tap, true); up = true; out = CGEventTapCreate(kCGAnnotatedSessionEventTap, kCGTailAppendEventTap, kCGEventTapOptionListenOnly, CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp), leaving, this); if (out) { CFRunLoopSourceRef o = CFMachPortCreateRunLoopSource(nullptr, out, 0); CFRunLoopAddSource(loop, o, kCFRunLoopCommonModes); CFRelease(o); CGEventTapEnable(out, true); g_counted = true; } while (!over) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, false); CGEventTapEnable(tap, false); CFRelease(s); CFMachPortInvalidate(tap); CFRelease(tap); });
   }
   void stop() { over = true; if (loop) CFRunLoopStop(loop); if (th.joinable()) th.detach(); }
 };

@@ -11,7 +11,7 @@
 @interface Pad : NSView { @public int clicks; NSMutableString* text; } @end
 @implementation Pad
 - (BOOL)acceptsFirstResponder { return YES; } - (BOOL)acceptsFirstMouse:(NSEvent*)e { return YES; }
-- (void)tell { self.window.title = [NSString stringWithFormat:@"stray %d [%@]", clicks, text]; }
+- (void)tell { self.window.title = [NSString stringWithFormat:@"stray %d [%@]", clicks, text]; std::cout << self.window.title.UTF8String << std::endl; }
 - (void)mouseDown:(NSEvent*)e { clicks++; [self tell]; } - (void)rightMouseDown:(NSEvent*)e { clicks++; [self tell]; }
 - (void)keyDown:(NSEvent*)e { [text appendString:e.characters ?: @""]; [self tell]; }
 - (void)drawRect:(NSRect)r { [NSColor.systemOrangeColor setFill]; NSRectFill(r); }

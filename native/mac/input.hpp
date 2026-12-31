@@ -6,7 +6,7 @@
 
 // A source of its own: keys that the person happens to hold down are not mixed into what we send, and their input is not held back meanwhile.
 inline CGEventSourceRef src() { static CGEventSourceRef s = [] { CGEventSourceRef x = CGEventSourceCreate(kCGEventSourceStatePrivate); if (x) { CGEventSourceSetUserData(x, SLIP_MAGIC); CGEventSourceSetLocalEventsSuppressionInterval(x, 0); } return x; }(); return s; }
-inline void post(CGEventRef e) { if (!e) return; CGEventSetIntegerValueField(e, kCGEventSourceUserData, SLIP_MAGIC); CGEventPost(kCGHIDEventTap, e); CFRelease(e); }
+inline void post(CGEventRef e) { if (!e) return; const CGEventType t = CGEventGetType(e); const int64_t n = t == kCGEventKeyDown || t == kCGEventKeyUp ? ++g_sent : 0; CGEventSetIntegerValueField(e, kCGEventSourceUserData, SLIP_MAGIC | (n << 32)); CGEventPost(kCGHIDEventTap, e); CFRelease(e); }
 inline POINT pointer() { CGEventRef e = CGEventCreate(nullptr); CGPoint p = CGEventGetLocation(e); CFRelease(e); return {(LONG)std::lround(p.x), (LONG)std::lround(p.y)}; }
 
 // --- mouse
