@@ -1,0 +1,2 @@
+// Shows one of the pictures. In the middle of a corridor that is seen from the front.
+window.show = async (id, o = {}) => { for (const p of document.querySelectorAll('.p')) p.style.display = p.id === id ? 'block' : 'none'; await document.fonts.ready; const c = document.querySelector(`#${id} canvas`); if (c) { const k = new Corridor(c); k.z = o.z || 0; k.to = k.z; k.roll = k.rollTo = o.roll || 0; k.drift = o.at || 0.3; k.draw(0.0001); } await Promise.all([...document.images].map((i) => i.decode().catch(() => {}))); return true; };

@@ -1,0 +1,11 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../app/ui/brand.css"><style>
+/* The pictures of the two installers, drawn from the same parts as the app: make.js photographs them. */
+html,body{background:var(--ink);overflow:hidden}.p{position:absolute;left:0;top:0;overflow:hidden;background:var(--ink);color:var(--paper);display:none}canvas{position:absolute;inset:0;width:100%;height:100%}.eye{font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--amber)}h1{font:800 40px/.93 var(--display);letter-spacing:-.05em}h1 em{font-style:normal;color:var(--amber);display:inline-block;transform:rotate(-7deg);transform-origin:0 80%}.w{position:absolute}
+#side{width:164px;height:314px}#side .eye{position:absolute;left:14px;top:120px;font-size:8.5px}#side h1{position:absolute;left:13px;top:136px;font-size:34px}#side .w{left:9px;bottom:12px;width:128px}#side img.m{position:absolute;left:14px;top:18px;width:46px}
+#head{width:150px;height:57px}#head .w{left:13px;top:14px;width:132px}
+#disk{width:660px;height:420px}#disk .eye{position:absolute;left:0;right:0;top:38px;text-align:center}#disk h1{position:absolute;left:0;right:0;top:58px;text-align:center;font-size:42px}#disk .w{left:50%;margin-left:-78px;bottom:15px;width:156px}#disk svg{position:absolute;left:282px;top:192px}
+</style></head><body>
+<div class="p" id="side"><canvas></canvas><img class="m" src="logo.png"><p class="eye">Slipstream</p><h1>Say it.<br>It’s <em>done.</em></h1><img class="w" src="wordmark.png"></div>
+<div class="p" id="head"><img class="w" src="wordmark.png"></div>
+<div class="p" id="disk"><canvas></canvas><p class="eye">Slipstream for Mac</p><h1>Drag it <em>sideways.</em></h1><svg width="96" height="40" fill="none" stroke="#ffb13b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20H88M72 5l17 15-17 15"/></svg><img class="w" src="wordmark.png"></div>
+<script src="../app/ui/flight.js"></script><script src="pictures.js"></script></body></html>

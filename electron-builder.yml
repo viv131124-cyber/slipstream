@@ -1,26 +1,27 @@
 appId: io.github.viv131124-cyber.slipstream
 productName: Slipstream
-copyright: Slipstream
+copyright: Slipstream by sideways.site
 directories: { output: dist, buildResources: assets }
 npmRebuild: false
 electronLanguages: [en-US]
 files:
   - app/**
   - package.json
-  - "!**/node_modules/sherpa-onnx-darwin-*/**"
+  - "!**/.DS_Store"
+  - "!**/node_modules/sherpa-onnx-!(node|${os}-${arch}|${platform}-${arch}){,/**}"  # only the speech library of the system it is packed for
   - "!**/node_modules/@fontsource-variable/**"
   - "!**/node_modules/@anthropic-ai/sdk/src/**"
   - "!**/*.{map,d.ts,d.mts,md,ts}"
-asarUnpack:
-  - "**/node_modules/sherpa-onnx-win-x64/**"
 extraResources:
-  - { from: native/bin/slipstream-helper.exe, to: native/bin/slipstream-helper.exe }
   - { from: models/ear, to: models/ear }
-  - { from: assets, to: assets, filter: [icon.ico, icon.png, THIRD-PARTY.txt] }
 win:
   target: [{ target: nsis, arch: [x64] }]
   icon: assets/icon.ico
   requestedExecutionLevel: asInvoker
+  asarUnpack: ["**/node_modules/sherpa-onnx-win-x64/**"]
+  extraResources:
+    - { from: native/bin/slipstream-helper.exe, to: native/bin/slipstream-helper.exe }
+    - { from: assets, to: assets, filter: [icon.ico, icon.png, THIRD-PARTY.txt] }
 nsis:
   oneClick: false
   perMachine: false
@@ -32,3 +33,23 @@ nsis:
   differentialPackage: false
   artifactName: Slipstream-Setup.exe
   include: assets/installer.nsh
+  installerHeader: assets/installerHeader.bmp
+  installerSidebar: assets/installerSidebar.bmp
+# Only the program itself: native/dmg.js signs it for this computer and packs the disk image, with nothing but what macOS brings along.
+mac:
+  appId: site.sideways.slipstream
+  target: [{ target: dir, arch: [arm64] }]
+  icon: assets/icon.icns
+  category: public.app-category.productivity
+  minimumSystemVersion: "13.0"
+  identity: null
+  hardenedRuntime: false
+  darkModeSupport: true
+  asarUnpack: ["**/node_modules/sherpa-onnx-darwin-arm64/**"]
+  extraResources:
+    - { from: native/bin/slipstream-helper, to: native/bin/slipstream-helper }
+    - { from: assets, to: assets, filter: [tray.png, "tray@2x.png", icon.png, THIRD-PARTY.txt] }
+    - { from: node_modules/electron/dist/LICENSES.chromium.html, to: assets/LICENSES.chromium.html }
+  extendInfo:
+    NSMicrophoneUsageDescription: Slipstream listens while a session is on. Your words are turned into text on this Mac, and no sound leaves it.
+    NSHumanReadableCopyright: Slipstream by sideways.site

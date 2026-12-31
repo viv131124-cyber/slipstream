@@ -1,6 +1,7 @@
 // For the tests on a Mac: plays the person at the keyboard and the mouse (their input carries no mark of ours), or, as `person stray [top]`, another program whose window comes up at the wrong moment.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#include <dlfcn.h>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -23,7 +24,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "stray") {
       const bool top = argc > 2; [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]; NSRect s = NSScreen.mainScreen.frame; NSWindow* w = [[NSWindow alloc] initWithContentRect:NSMakeRect(20, s.size.height - 700, 900, 620) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; Pad* p = [[Pad alloc] initWithFrame:NSMakeRect(0, 0, 900, 620)]; p->text = [NSMutableString new]; w.contentView = p; w.releasedWhenClosed = NO; if (top) w.level = NSFloatingWindowLevel; [w makeKeyAndOrderFront:nil]; [w makeFirstResponder:p]; [p tell]; [NSApp activateIgnoringOtherApps:YES]; [NSApp run]; return 0;
     }
-    static const std::map<std::string, CGKeyCode> codes = {{"esc", 53}, {"tab", 48}, {"space", 49}, {"enter", 36}, {"a", 0}, {"s", 1}, {"n", 45}, {"w", 13}, {"q", 12}, {"x", 7}, {"left", 123}, {"right", 124}, {"cmd", 55}, {"shift", 56}, {"alt", 58}, {"ctrl", 59}}; static const std::map<std::string, CGEventFlags> mods = {{"cmd", kCGEventFlagMaskCommand}, {"shift", kCGEventFlagMaskShift}, {"alt", kCGEventFlagMaskAlternate}, {"ctrl", kCGEventFlagMaskControl}};
+    static const std::map<std::string, CGKeyCode> codes = {{"esc", 53}, {"tab", 48}, {"space", 49}, {"enter", 36}, {"a", 0}, {"s", 1}, {"n", 45}, {"w", 13}, {"q", 12}, {"x", 7}, {"v", 9}, {"f", 3}, {"left", 123}, {"right", 124}, {"cmd", 55}, {"shift", 56}, {"alt", 58}, {"ctrl", 59}}; static const std::map<std::string, CGEventFlags> mods = {{"cmd", kCGEventFlagMaskCommand}, {"shift", kCGEventFlagMaskShift}, {"alt", kCGEventFlagMaskAlternate}, {"ctrl", kCGEventFlagMaskControl}};
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState); auto key = [&](const std::string& k, bool down, CGEventFlags f) { auto i = codes.find(k); if (i == codes.end()) return; CGEventRef e = CGEventCreateKeyboardEvent(src, i->second, down); if (mods.count(k)) CGEventSetType(e, kCGEventFlagsChanged); CGEventSetFlags(e, f); send(e); usleep(6000); };
     auto press = [&](const std::vector<std::string>& k, int ms) { CGEventFlags f = 0; for (auto& x : k) { if (mods.count(x)) f |= mods.at(x); key(x, true, f); } usleep(ms * 1000); for (size_t i = k.size(); i--;) { if (mods.count(k[i])) f &= ~mods.at(k[i]); key(k[i], false, f); } };
     std::string line; while (std::getline(std::cin, line)) {
@@ -31,7 +32,10 @@ int main(int argc, char** argv) {
       else if (op == "wiggle") { CGEventRef e = CGEventCreate(nullptr); CGPoint p = CGEventGetLocation(e); CFRelease(e); for (int i = 0; i < 12; i++) { p.x += 6; p.y += i % 2 ? 4 : -4; CGEventRef m = CGEventCreateMouseEvent(src, kCGEventMouseMoved, p, kCGMouseButtonLeft); CGEventSetIntegerValueField(m, kCGMouseEventDeltaX, 6); send(m); usleep(8000); } }
       else if (op == "click") { double a, b; in >> a >> b; CGPoint p = CGPointMake(a, b); send(CGEventCreateMouseEvent(src, kCGEventMouseMoved, p, kCGMouseButtonLeft)); usleep(20000); send(CGEventCreateMouseEvent(src, kCGEventLeftMouseDown, p, kCGMouseButtonLeft)); usleep(20000); send(CGEventCreateMouseEvent(src, kCGEventLeftMouseUp, p, kCGMouseButtonLeft)); }
       else if (op == "move") { double a, b; in >> a >> b; send(CGEventCreateMouseEvent(src, kCGEventMouseMoved, CGPointMake(a, b), kCGMouseButtonLeft)); usleep(20000); }
+      else if (op == "drag") { double a, b, c, d; in >> a >> b >> c >> d; auto m = [&](CGEventType t, double x, double y) { send(CGEventCreateMouseEvent(src, t, CGPointMake(x, y), kCGMouseButtonLeft)); }; m(kCGEventMouseMoved, a, b); usleep(200000); m(kCGEventLeftMouseDown, a, b); usleep(250000); for (int i = 1; i <= 40; i++) { m(kCGEventLeftMouseDragged, a + (c - a) * i / 40, b + (d - b) * i / 40); usleep(16000); } usleep(500000); m(kCGEventLeftMouseUp, c, d); }
+      else if (op == "dark") { int on = 0; in >> on; void* h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY); void (*f)(bool) = h ? (void (*)(bool))dlsym(h, "SLSSetAppearanceThemeLegacy") : nullptr; if (f) f(on != 0); }
       else if (op == "press") { CGEventRef e = CGEventCreate(nullptr); const CGPoint p = CGEventGetLocation(e); CFRelease(e); send(CGEventCreateMouseEvent(src, kCGEventLeftMouseDown, p, kCGMouseButtonLeft)); usleep(20000); send(CGEventCreateMouseEvent(src, kCGEventLeftMouseUp, p, kCGMouseButtonLeft)); }
+      else if (op == "type") { std::string t; std::getline(in, t); if (!t.empty() && t[0] == ' ') t.erase(0, 1); NSString* s = [NSString stringWithUTF8String:t.c_str()]; for (NSUInteger i = 0; i < s.length; i++) { const UniChar c = [s characterAtIndex:i]; for (int up = 0; up < 2; up++) { CGEventRef e = CGEventCreateKeyboardEvent(src, c == ' ' ? 49 : 0, !up); CGEventSetFlags(e, 0); CGEventKeyboardSetUnicodeString(e, 1, &c); send(e); usleep(5000); } } }
       else if (op == "wheel") send(CGEventCreateScrollWheelEvent(src, kCGScrollEventUnitPixel, 1, -40));
       std::cout << "ok" << std::endl;
     }
