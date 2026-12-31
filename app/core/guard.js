@@ -2,7 +2,10 @@
 // -> { act: 'go' } | { act: 'count', what } (says what is coming, then does it after a few seconds unless stopped) | { act: 'ask', what } (needs a clear yes) | { act: 'no', why }
 const { norm } = require('./words'); const { combo } = require('./keys'); const { MAC } = require('./os');
 // Programs in which Enter sends what was written, and places in which Enter runs it.
-const CHAT = /whatsapp|telegram|messenger|discord|slack|\bteams\b|signal|instagram|snapchat|google chat|linkedin messaging|chatgpt|claude|gemini|copilot|perplexity/i, PEOPLE = /whatsapp|telegram|messenger|discord|slack|\bteams\b|signal|instagram|snapchat|google chat|linkedin messaging/i;
+const PEOPLE = /whatsapp|telegram|messenger|discord|slack|\bteams\b|signal|instagram|snapchat|google chat|google messages|messages for web|linkedin messaging|viber|we ?chat|weixin|skype|botim|kakao ?talk|\bzalo\b|mattermost|webex/i, ROBOT = /chatgpt|claude|gemini|copilot|perplexity/i;
+// Names that say nothing in the title of a window, but do as the name of the program.
+const PHONE = MAC ? /^(?:messages|line|zoom(?:\.us)?|facetime|element)$/i : /^(?:phoneexperiencehost|line|zoom|element)\.exe$/i;
+const people = (app, title) => PHONE.test(app || '') || PEOPLE.test(`${title || ''} ${app || ''}`), chat = (app, title) => people(app, title) || ROBOT.test(`${title || ''} ${app || ''}`);
 const START = MAC ? /^spotlight$/i : /^(?:searchhost|searchapp|searchui|startmenuexperiencehost)\.exe$/i, STARTER = MAC ? 'Spotlight' : 'the Start menu', FILER = MAC ? /^finder$/i : /^explorer\.exe$/i;
 const runs = (app, title) => SHELLS.test(app || '') || (!MAC && FILER.test(app || '') && /^run$/i.test((title || '').trim()));
 const SEND = /^(?:send|send now|send message|send email|submit|post|post now|publish|tweet|reply|reply all|share|share now|send invite|send invites|send invitation|save and send|schedule send|post comment|comment|send reply|submit assignment|turn in|hand in)(?: \S+){0,2}$/;
@@ -27,7 +30,7 @@ function guard(a, x = {}) {
   if (a.op === 'keys' || a.op === 'hold') {
     const c = combo(a.combo) || '', del = /(?:^|\+)delete$/.test(c); if (runs(app, title) && (/(?:^|\+)enter$/.test(c) || /^ctrl\+[jm]$/.test(c))) return { act: 'ask', what: 'run the command in ' + (title || 'the terminal').slice(0, 40) };
     if (START.test(app) && /(?:^|\+)enter$/.test(c) && x.own !== true) return { act: 'ask', what: `start what is typed in ${STARTER}` }; if (c === 'shift+delete' || c === 'alt+cmd+backspace') return { act: 'ask', what: 'delete this for good' }; if (c === 'shift+cmd+backspace' || c === 'alt+shift+cmd+backspace') return { act: 'ask', what: 'empty the Trash' }; if (/shift\+cmd\+q$/.test(c)) return { act: 'ask', what: 'log you out' }; if ((MAC ? c === 'cmd+backspace' : del || c === 'ctrl+d') && FILER.test(app)) return { act: 'ask', what: 'delete the selected files' }; if ((c === 'ctrl+enter' || c === 'cmd+enter' || (c === 'shift+cmd+d' && /mail/i.test(app))) && /mail|outlook|message|chat|slack|discord|teams|whatsapp|telegram|x\.com|twitter/i.test(title + ' ' + app)) return said && /\b(?:send|post|reply|submit)\b/.test(said) ? { act: 'count', what: 'send it' } : { act: 'ask', what: 'send it' };
-    if (c === 'enter' && x.own !== true && PEOPLE.test(title + ' ' + app)) return /\b(?:send|reply|message|tell|text)\b/.test(said) ? { act: 'count', what: 'send the message' } : { act: 'ask', what: 'send the message' }; return { act: 'go' };
+    if (c === 'enter' && x.own !== true && people(app, title)) return /\b(?:send|reply|message|tell|text)\b/.test(said) ? { act: 'count', what: 'send the message' } : { act: 'ask', what: 'send the message' }; return { act: 'go' };
   }
   if (a.op === 'place' && !x.own) { const w = (a.what || '').trim(); if (/^[\\/]{2}/.test(w)) return { act: 'no', why: 'That is an address on another computer in the network, so please open it yourself.' }; if (/^https?:/i.test(w)) { let u = null; try { u = new URL(w); } catch {} if (u && !KNOWN.test(u.hostname) && (u.search.length + u.hash.length > 90 || u.username || /^[\d.]+$|^\[/.test(u.hostname))) return { act: 'ask', what: `open ${u.hostname} with a long address` }; } }
   if (a.op === 'click' && n) {
@@ -38,4 +41,4 @@ function guard(a, x = {}) {
   if (a.op === 'click' && !n && (SECURE.test(title) || (MAC && SECURE.test(app)))) return { act: 'ask', what: `click in ${(title || app).slice(0, 30)}` };
   return { act: 'go' };
 }
-module.exports = { guard, CHAT, runs, sameThing };
+module.exports = { guard, chat, people, runs, sameThing };

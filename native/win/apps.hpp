@@ -105,7 +105,7 @@ inline std::string clearWay(int n, POINT p) {
 }
 // Text and keys for the window that was clicked into. Another one may have come up since; right after a click it can take a moment until the right one has the keyboard.
 inline bool elsewhere(HWND must) {
-  if (!must) return false; for (int k = 0; k < 60 && !stopped(); k++) { HWND f = GetForegroundWindow(); if (f) f = GetAncestor(f, GA_ROOT); if (f && (f == must || pidOf(f) == pidOf(must) || belongs(f, must))) return false; waitMs(5); } return !stopped();
+  if (!must || !IsWindow(must)) return false;  /* a box that has done its work and is gone, like the one for a file name: what comes next is for the window behind it */ for (int k = 0; k < 60 && !stopped(); k++) { HWND f = GetForegroundWindow(); if (f) f = GetAncestor(f, GA_ROOT); if (f && (f == must || pidOf(f) == pidOf(must) || belongs(f, must))) return false; waitMs(5); } return !stopped();
 }
 // A program that was just started does not always get the keyboard: Windows may only let it blink in the taskbar, and an open Start menu stays on top of it.
 // Call before() first; after() then brings the new window to the front if that has not happened by itself, unless they went to another window meanwhile.

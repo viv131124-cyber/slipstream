@@ -1,6 +1,6 @@
 // Carries out actions, and keeps an up-to-date view of the screen ready so that nobody has to wait for one.
-const { listThings } = require('./prompt'); const { findOnScreen } = require('./intents'); const { resolvePlace, isIn, plain, base, BROWSER, FILER } = require('./where'); const { seek } = require('./look'); const { norm, dist } = require('./words');
-const { CHAT } = require('./guard'); const { MAC, key } = require('./os'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { listThings } = require('./prompt'); const { findOnScreen } = require('./intents'); const { resolvePlace, isIn, plain, base, BROWSER, FILER, folder } = require('./where'); const { seek } = require('./look'); const { norm, dist } = require('./words');
+const { chat } = require('./guard'); const { MAC, key } = require('./os'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Which thing on the screen is the search box of this app? Not the address bar of a browser, not the box in which a message is written, and not the search of Windows on the taskbar.
 const LOOKING = /\b(?:search|find|look for|filter|what do you want to (?:play|listen))|suchen|recherche|buscar|cerca|zoeken|pesquisar|поиск|بحث|खोज|搜索|検索|검색/i, ADDRESS = /address|web ?address|\burl\b|location bar/i, WRITING = /message|compose|reply|comment|write|chat with/i;
@@ -115,8 +115,8 @@ class Hands {
   // A program that has just been opened may not take any text yet: `ready` waits for that. `unseen`: it was opened by the same request, so nobody has seen what is in it. Notepad brings back old notes, and new text gets a page of its own then.
   async write(text, cps, { unseen, ...how } = {}) {
     const soon = !!this.openedT && performance.now() - this.openedT < 9000, v = (soon && this.windows.find((w) => w.front)) || this.view; let first = soon ? { ready: 1800, ...(unseen && this.launched && KEEPS.test(this.launched.id) ? { fresh: true } : {}) } : {}; this.openedT = 0;
-    const put = (t) => { const o = first; first = {}; return this.req({ op: 'type', text: t, cps, ...how, ...o }, 60000); }; if (!text.includes('\n') || !v || !CHAT.test((v.title || '') + ' ' + (v.exe || ''))) return put(text);
-    let r = { ok: true }; const p = text.split('\n'); for (let i = 0; i < p.length; i++) { if (i) await this.req({ op: 'keys', combo: 'shift+enter', repeat: 1, ...(how.win ? { win: how.win } : {}) }); if (p[i]) r = await put(p[i]); } return r;
+    const put = (t) => { const o = first; first = {}; return this.req({ op: 'type', text: t, cps, ...how, ...o }, 60000); }; if (!text.includes('\n') || !v || !chat(v.exe, v.title)) return put(text);
+    let r = { ok: true }; const p = text.split('\n'); for (let i = 0; i < p.length; i++) { if (i) await this.req({ op: 'keys', combo: MAC && /^messages$/i.test(v.exe || '') ? 'alt+enter' : 'shift+enter', repeat: 1, ...(how.win ? { win: how.win } : {}) }); if (p[i]) r = await put(p[i]); } return r;
   }
   // Reads back what was typed, and types it once more, slowly, if it came out wrong. In most programs letters always arrive; `fast: false` says that this one is not known to be like that. `whole`: there is nothing else in the box.
   async proof(text, r, whole) {
@@ -158,7 +158,7 @@ class Hands {
   // A place by its name, as the AI gives it: an app, a site, a folder or an address.
   async place(what) {
     const no = (m) => { this.lost(this.pending); throw Object.assign(new Error(m), { known: true }); }, to = (id) => { this.launched = { id, t: performance.now() }; return this.start({ op: 'open', target: id }); };
-    if ((MAC ? /^(?:https?|mailto|x-apple\.systempreferences|spotify):/i : /^(?:https?|mailto|ms-settings|spotify):/i).test(what)) return to(what); const r = resolvePlace(what, { apps: this.apps, country: this.country }, 'app');
+    if ((MAC ? /^(?:https?|mailto|x-apple\.systempreferences|spotify):/i : /^(?:https?|mailto|ms-settings|spotify):/i).test(what)) return to(what); const own = folder(what, { apps: this.apps }); if (own && this.folders && this.folders[own]) return to(this.folders[own]); const r = resolvePlace(what, { apps: this.apps, country: this.country }, 'app');
     if (r && r.q >= 0.72) { if (r.kind !== 'app') return to(r.url); this.opening(r.id); this.launched = { id: r.id, t: performance.now() }; return this.start({ op: 'launch', app: r.id }); }
     if (/^[\\/]{2}|^(?:smb|afp|nfs|ftp):/i.test(what)) no('addresses of other computers on the network are not opened directly'); if ((MAC ? /^(?:\/|~(?:\/|$))/ : /^[a-z]:[\\/]|^%/i).test(what)) return to(what); if (/^\S+\.\S{2,}$/.test(what)) return to('https://' + what); return no(`could not find an app called ${what}`);
   }
