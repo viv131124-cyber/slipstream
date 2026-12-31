@@ -42,7 +42,7 @@ const { execFile, execFileSync } = require('child_process'); const path = requir
   }
   await test('volume', async () => { const r = await link.request({ op: 'volume', to: 0.4 }); return r.ok ? `now ${r.now.toFixed(2)}` : r.err; });
   await test('the click grid, by reflex', async () => {
-    const secs = +(process.env.GRID || 60); openPage('grid', '?s=' + secs);
+    const secs = +(process.env.GRID || 60); try { execFileSync('taskkill', ['/IM', 'msedge.exe', '/F', '/T'], { stdio: 'ignore' }); } catch {} await sleep(400); openPage('grid', '?s=' + secs);
     must(await bring(ask, /grid (?:ready|run)/), 'the page did not open: ' + JSON.stringify(await front())); await sleep(1200); await H.save('grid'); await ask({ op: 'busy', on: true }); const w = await ask({ op: 'front' }); const r = await ask({ op: 'reflex', rgb: [59, 130, 246], tol: 24, act: 'click', ms: secs * 1000 + 700, min: 200, area: [w.wx, w.wy, w.ww, w.wh] }, secs * 1000 + 9000); /* the wallpaper of Windows 11 has the same blue */ await ask({ op: 'busy', on: false }); const f = await until(async () => { const w = (await ask({ op: 'windows' })).wins.find((x) => /grid done/.test(x.title)); return w && w.title; }, 5000); must(f, 'no result: ' + JSON.stringify(await front()) + JSON.stringify(r)); const [, n, miss, react] = f.match(/clicks=(\d+) miss=(\d+) react=(\d+)/); return `${Math.round(n * 60 / secs)} clicks a minute, ${react} ms average reaction, ${miss} misses (Skydive: 209 and 277 ms, on its fastest setting 322 and 178 ms); picture to click ${r.react.toFixed(1)} ms`; }, 110000);
   const code = done('helper'); me.stop(); link.stop(); setTimeout(() => process.exit(code), 300);
 })();

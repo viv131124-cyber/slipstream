@@ -104,10 +104,16 @@ inline std::string typeText(const std::string& t, double cps, const Box& b) {
   }
   flush(); return "";
 }
-// Ctrl has to stay down until the program has got to the other key: the new Notepad looks it up late, and Ctrl+A would only write an "a" there.
+// The new Notepad gets to a key late, sometimes long after it was pressed. Let go of Ctrl before that, and Ctrl+A only writes an "a"; hand over text before that, and the key acts on the new text.
+// So the key stays down until something has come of it: the cursor has moved, something else is selected, or the text is longer or shorter. Some keys change none of this (Ctrl+S), so it does not wait for ever.
+struct Mark { DWORD_PTR sel = 0, len = 0; explicit Mark(HWND h) { SendMessageTimeoutW(h, EM_GETSEL, 0, 0, SMTO_ABORTIFHUNG, 300, &sel); SendMessageTimeoutW(h, WM_GETTEXTLENGTH, 0, 0, SMTO_ABORTIFHUNG, 300, &len); } bool operator==(const Mark& o) const { return sel == o.sel && len == o.len; } };
 inline std::string pressKeys(const std::string& combo, int repeat) {
-  for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; } double hold = -1;
-  for (int r = 0; r < std::max(1, std::min(100, repeat)); r++) { if (stopped()) return "cancelled"; { Held h(combo); if (h.k.size() > 1) { if (hold < 0) { Box b = boxNow(); hold = takesBursts(b) && !isNewNotepad(b) ? 8 : 26; } waitMs(hold); } } if (r + 1 < repeat) waitMs(8); } return "";
+  for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; } const Box b = boxNow(); const bool late = isNewNotepad(b); const double hold = takesBursts(b) ? 8 : 26; double most = 120;
+  for (int r = 0; r < std::max(1, std::min(100, repeat)); r++) {
+    if (stopped()) return "cancelled"; if (late) { const Mark was(b.h); Held h(combo); double t = nowMs(); bool seen = false; while (!stopped() && nowMs() - t < most && !(seen = !(Mark(b.h) == was))) waitMs(2); if (!seen) most = 30; continue; }
+    { Held h(combo); if (h.k.size() > 1) waitMs(hold); } if (r + 1 < repeat) waitMs(8);
+  }
+  return "";
 }
 // The Notepad of Windows 11 opens with whatever was in it the last time. Something new belongs on a page of its own, not in the middle of an old note.
 inline void newPage() {

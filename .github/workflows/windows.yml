@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: ./test/win/screen.ps1
       - name: Get the installer
-        if: matrix.what != 'helper' && !startsWith(matrix.what, 'typing')
+        if: matrix.what != 'helper' && matrix.what != 'pages' && !startsWith(matrix.what, 'typing')
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force setup | Out-Null
@@ -40,6 +40,9 @@ jobs:
       - name: The hands and eyes on their own
         if: matrix.what == 'helper'
         run: node test/win/helper.js
+      - name: The list of what is on a page
+        if: matrix.what == 'pages'
+        run: node test/win/pages.js
       - name: Typing into all kinds of boxes
         if: startsWith(matrix.what, 'typing')
         run: node test/win/typing.js "$('${{ matrix.what }}'.Split('-')[1])"
