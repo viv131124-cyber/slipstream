@@ -1,6 +1,6 @@
 // An older Slipstream on this PC (Windows). The installer removes it, but it only gets to see what belongs to the account it runs in: when this one was installed for everyone with somebody else's
 // administrator password, the older one of this person is still there, and still running. So the first start looks once more. Settings, history and the saved key are never touched.
-const { spawnSync, execFile } = require('child_process'), path = require('path').win32; const ID = 'io.github.viv131124-cyber.slipstream', FIRST = 'site.sideways.slipstream';  // the second name is that of the very first test version
+const { spawnSync, spawn } = require('child_process'), path = require('path').win32; const ID = 'io.github.viv131124-cyber.slipstream', FIRST = 'site.sideways.slipstream';  // the second name is that of the very first test version
 const flat = (p) => path.normalize(String(p || '')).replace(/[\\/]+$/, '').toLowerCase(), programOf = (cmd) => { const m = String(cmd || '').match(/^\s*(?:"([^"]+)"|(\S+))/); return m ? m[1] || m[2] : ''; };
 const num = (v) => String(v || '').split('.').map((x) => parseInt(x, 10) || 0), newer = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 4; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 
@@ -18,10 +18,11 @@ function plan({ me, version, login, copies = [], starts = [] }) {
   return out;
 }
 
-const run = (file, args) => new Promise((ok) => { try { execFile(file, args, { encoding: 'utf8', windowsHide: true, timeout: 120000 }, (e, o) => ok({ e, o })); } catch (e) { ok({ e }); } });
+// On its own feet: Windows would otherwise end what we have started together with us.
+const run = (file, args, ms = 150000) => new Promise((ok) => { let o = ''; try { const p = spawn(file, args, { windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'ignore'] }), t = setTimeout(() => ok({ e: new Error('no answer'), o }), ms); p.stdout.on('data', (d) => { o += d; }); p.on('error', (e) => { clearTimeout(t); ok({ e, o }); }); p.on('close', () => { clearTimeout(t); ok({ o }); }); } catch (e) { ok({ e, o }); } });
 async function tidy({ helper, me, version, login, start, log, exec = run }) {
   const a = await exec(helper, ['--older']); let found; try { found = JSON.parse(a.o); } catch { return null; } const p = plan({ me, version, login, ...found });
   if (p.start) { start(p.start.enabled); log('starts with Windows from its new place'); } for (const n of p.forget) await exec('reg.exe', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', n, '/f']);
-  for (const u of p.remove) { const r = await exec(u, ['/S', '/KEEP_APP_DATA', '/currentuser', '--updated']); log('an older copy in the folder of this person:', r.e ? 'could not be removed, ' + r.e.message : 'removed'); } return p;
+  for (const u of p.remove) { const r = await exec(helper, ['--away', u, me, String(process.pid)]); let d = {}; try { d = JSON.parse(r.o); } catch {} log('an older copy in the folder of this person:', d.ok ? 'removed' : 'could not be removed, ' + (d.err || (r.e && r.e.message) || 'code ' + d.code)); } return p;
 }
-module.exports = { takeOver, plan, tidy, ID, FIRST };
+module.exports = { takeOver, plan, tidy, newer, ID, FIRST };

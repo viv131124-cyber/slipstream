@@ -21,7 +21,17 @@ inline std::string olderOnes() {
   }
   return W().k("copies").raw(c + "]").k("starts").raw(s + "]").done();
 }
+// Runs the uninstaller of an older copy and waits for it. Where PowerShell is not to be had, that uninstaller ends every program called Slipstream.exe, also the one that has asked for this (`app`, `pid`): then it is started again. Whoever has quit it meanwhile is left in peace.
+inline std::string away(const std::wstring& un, const std::wstring& app, DWORD pid) {
+  const auto cut = un.find_last_of(L'\\'); wchar_t t[MAX_PATH + 1] = L""; GetTempPathW(MAX_PATH, t); const std::wstring dir = un.substr(0, cut == std::wstring::npos ? 0 : cut), copy = std::wstring(t) + L"slipstream-older-" + std::to_wstring(GetCurrentProcessId()) + L".exe"; DWORD code = 0xffffffff, end = 0; bool again = false;
+  if (dir.empty() || !CopyFileW(un.c_str(), copy.c_str(), FALSE)) return W().k("ok").v(false).k("err").v("cannot be read").done();
+  const HANDLE me = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); SetEnvironmentVariableW(L"PSModulePath", nullptr);  // taken over from another PowerShell it would keep the one of Windows from working
+  std::wstring line = L"\"" + copy + L"\" /S /KEEP_APP_DATA /currentuser --updated _?=" + dir; STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{}; if (CreateProcessW(copy.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) { if (WaitForSingleObject(pi.hProcess, 120000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+  for (int k = 0; k < 20 && !DeleteFileW(copy.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND; k++) Sleep(100); if (GetFileAttributesW((dir + L"\\Slipstream.exe").c_str()) == INVALID_FILE_ATTRIBUTES) { DeleteFileW(un.c_str()); RemoveDirectoryW(dir.c_str()); }
+  if (me && WaitForSingleObject(me, 0) == WAIT_OBJECT_0 && GetExitCodeProcess(me, &end) && end) { std::wstring l = L"\"" + app + L"\""; STARTUPINFOW s2{}; s2.cb = sizeof s2; PROCESS_INFORMATION p2{}; if (CreateProcessW(app.c_str(), l.data(), nullptr, nullptr, FALSE, 0, nullptr, app.substr(0, app.find_last_of(L'\\')).c_str(), &s2, &p2)) { again = true; CloseHandle(p2.hThread); CloseHandle(p2.hProcess); } }
+  if (me) CloseHandle(me); return W().k("ok").v(code == 0).k("code").v((double)code).k("again").v(again).done();
+}
 // Answers one of these questions and is done. False: nothing of the kind was asked.
 inline bool olderAsked() {
-  int n = 0; LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n); if (!a) return false; std::string s; if (n > 3 && !wcscmp(a[1], L"--take")) s = takeOver(a[2], (DWORD)_wtoi(a[3])); else if (n > 1 && !wcscmp(a[1], L"--older")) s = olderOnes(); LocalFree(a); if (s.empty()) return false; fwrite(s.data(), 1, s.size(), stdout); fflush(stdout); return true;
+  int n = 0; LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n); if (!a) return false; std::string s; if (n > 3 && !wcscmp(a[1], L"--take")) s = takeOver(a[2], (DWORD)_wtoi(a[3])); else if (n > 4 && !wcscmp(a[1], L"--away")) s = away(a[2], a[3], (DWORD)_wtoi(a[4])); else if (n > 1 && !wcscmp(a[1], L"--older")) s = olderOnes(); LocalFree(a); if (s.empty()) return false; fwrite(s.data(), 1, s.size(), stdout); fflush(stdout); return true;
 }
