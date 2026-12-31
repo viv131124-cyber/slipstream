@@ -17,7 +17,7 @@ const web = { preload: path.join(__dirname, 'preload.js'), contextIsolation: tru
 function lock(w) { w.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\/(?:platform\.claude\.com|console\.anthropic\.com|claude\.com|sideways\.site)(?:\/|$)/.test(url)) shell.openExternal(url); return { action: 'deny' }; }); w.webContents.on('will-navigate', (e) => e.preventDefault()); }
 const LESS = MAC ? 0 : 1;  // Windows would take a window of exactly this size for a game in full screen
 function makeOverlay() {
-  const d = screen.getPrimaryDisplay().bounds; overlay = new BrowserWindow({ x: d.x, y: d.y, width: d.width, height: d.height - LESS, show: false, transparent: true, backgroundColor: '#00000000', frame: false, thickFrame: false, roundedCorners: false, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, title: 'Slipstream overlay', ...(WIN ? { type: 'toolbar' } : MAC ? { type: 'panel', enableLargerThanScreen: true, hiddenInMissionControl: true, acceptFirstMouse: true } : {}), webPreferences: { ...web, backgroundThrottling: false, offscreen: HIDE } });  // a panel takes the keyboard without bringing the whole app to the front, as Spotlight does
+  const d = screen.getPrimaryDisplay().bounds; overlay = new BrowserWindow({ x: d.x, y: d.y, width: d.width, height: d.height - LESS, show: false, transparent: true, backgroundColor: '#00000000', frame: false, thickFrame: false, roundedCorners: false, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, focusable: WIN, skipTaskbar: true, alwaysOnTop: true, title: 'Slipstream overlay', ...(WIN ? { type: 'toolbar' } : MAC ? { type: 'panel', enableLargerThanScreen: true, hiddenInMissionControl: true, acceptFirstMouse: true } : {}), webPreferences: { ...web, backgroundThrottling: false, offscreen: HIDE } });  // a panel takes the keyboard without bringing the whole app to the front, as Spotlight does
   overlay.setAlwaysOnTop(true, 'screen-saver'); follow(false); overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true }); protect();
   overlay.on('close', (e) => { if (!quitting) e.preventDefault(); }); overlay.on('blur', () => { if (!taking) focusBar(false); }); lock(overlay); overlay.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') log('overlay:', e.message.slice(0, 300)); }); overlay.webContents.on('render-process-gone', () => { log('overlay restarted'); overlay.destroy(); makeOverlay().then(() => { owns(); if (engine && engine.on_) { const m = engine.mode; engine.end(); begin(m); } }); }); return overlay.loadURL('slip://app/overlay.html');
 }
@@ -44,7 +44,7 @@ async function checkEyes() { if (BOX || !canHide) return; const s = hands.screen
 const hwnd = (w) => { const b = w.getNativeWindowHandle(); return b.length >= 8 ? Number(b.readBigUInt64LE(0)) : b.readUInt32LE(0); };
 function owns() {
   if (BOX || !link || !helperUp || !there()) return; const o = overlay.getBounds(), spots = (engine && engine.on_ && boxes || []).map((b) => { const r = { x: Math.round(b[0] + o.x), y: Math.round(b[1] + o.y), width: Math.round(b[2]), height: Math.round(b[3]) }, p = WIN ? screen.dipToScreenRect(overlay, r) : r; return [p.x, p.y, p.width, p.height]; });
-  return link.request({ op: 'own', boxes: spots, ...(WIN ? { hwnds: [overlay, home].filter((w) => w && !w.isDestroyed()).map(hwnd) } : {}) }).catch(() => {});
+  return link.request({ op: 'own', boxes: spots, ...(WIN ? { layer: hwnd(overlay), hwnds: [overlay, home].filter((w) => w && !w.isDestroyed()).map(hwnd) } : {}) }).catch(() => {});
 }
 
 // The overlay and the eyes sit on the same screen: the one the person is using.
@@ -95,9 +95,15 @@ const toggle = () => { if (engine && engine.on_) engine.end(); else begin(); };
 let boxes = null; 
 
 // The typing bar takes the keyboard only while it is being typed in, and gives it back before anything is done.
-function focusBar(on) { if (!overlay || overlay.isDestroyed() || on === focusedBar) return; focusedBar = on; if (on) { overlay.setFocusable(true); overlay.setSkipTaskbar(true); if (HIDE || BOX || !helperUp) { if (!HIDE) overlay.focus(); ui('focus'); } else if (MAC) barKeys(); else takeKeys(); } else return leaveBar(); }
-// The keyboard goes back to the window it came from before our own window changes: otherwise Windows gives it to the next one in its own order, and right behind our layer that is the taskbar. What they type next would then open the Start menu.
-async function leaveBar() { if (WIN && !BOX && !HIDE && link && helperUp) await link.request({ op: 'bar', hwnd: hwnd(overlay), give: true }, 1500).catch(() => {}); if (focusedBar || !there()) return; overlay.setFocusable(false); if (MAC && !BOX && !HIDE) overlay.blur(); overlay.setAlwaysOnTop(true, 'screen-saver'); if (MAC && !BOX && link && helperUp) link.request({ op: 'bar', on: false }, 1500).catch(() => {}); }
+function focusBar(on) {
+  if (!there() || on === focusedBar) return; focusedBar = on; if (!on) return leaveBar(); if (!WIN) overlay.setFocusable(true);
+  if (HIDE || BOX || !helperUp) { if (!HIDE) overlay.focus(); ui('focus'); } else if (MAC) barKeys(); else takeKeys();
+}
+// On Windows the helper takes the keyboard and gives it back to the window it came from: Electron's own switch would leave it with the taskbar.
+async function leaveBar() {
+  const real = !BOX && !HIDE && link && helperUp; if (WIN) { if (real) await link.request({ op: 'bar', hwnd: hwnd(overlay), give: true }, 1500).catch(() => {}); else if (!HIDE) overlay.blur(); if (!focusedBar && there()) overlay.setAlwaysOnTop(true, 'screen-saver'); return; }
+  overlay.setFocusable(false); if (!BOX && !HIDE) overlay.blur(); overlay.setAlwaysOnTop(true, 'screen-saver'); if (real) link.request({ op: 'bar', on: false }, 1500).catch(() => {});
+}
 // On a Mac the bar is a panel: it takes the keyboard while the app behind stays the active one. The helper is told, so that what they type here does not count as taking over.
 async function barKeys() { const tell_ = () => link.request({ op: 'bar', on: true }, 1500).catch(() => null); await tell_(); for (let k = 0; k < 5 && focusedBar && !overlay.isDestroyed(); k++) { overlay.focus(); overlay.webContents.focus(); ui('focus'); if (overlay.isFocused()) return; await sleep(30); } if (focusedBar) log('the typing bar did not get the keyboard'); }
 // Windows does not hand the keyboard to every program that asks for it, and Electron does not notice: it says that the bar has it, while the letters go somewhere else.

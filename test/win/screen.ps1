@@ -9,6 +9,12 @@ public static class Disp {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string dev, int mode, ref Mode m);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref Mode m, int flags);
   static Mode Blank() { var m = new Mode(); m.size = (short)Marshal.SizeOf(typeof(Mode)); return m; }
+  [DllImport("user32.dll", SetLastError = true)] static extern bool SystemParametersInfoW(uint what, int n, IntPtr p, uint how);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(long p, uint how);
+  [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int kind, out uint x, out uint y);
+  // The size of everything on the screen, as in Settings > Display > Scale: 100, 125, 150 or 175 percent.
+  public static string Scale(int percent) { bool ok = SystemParametersInfoW(0x9F, (percent - 100) / 25, IntPtr.Zero, 1); System.Threading.Thread.Sleep(1500); SetThreadDpiAwarenessContext((IntPtr)(-4)); uint x, y; GetDpiForMonitor(MonitorFromPoint(0, 1), 0, out x, out y); return "scale: asked for " + percent + "%, answer " + ok + ", now " + x * 100 / 96 + "%"; }
   public static string Now() { var m = Blank(); return EnumDisplaySettingsW(null, -1, ref m) ? m.w + "x" + m.h + " " + m.hz + " Hz" : "unknown"; }
   public static string Set(int w, int h) {
     var best = Blank(); bool any = false; var m = Blank(); for (int i = 0; EnumDisplaySettingsW(null, i, ref m); i++) { if (m.bits >= 32 && m.w <= w && m.h <= h && (!any || (long)m.w * m.h > (long)best.w * best.h || (m.w == best.w && m.h == best.h && m.hz > best.hz))) { best = m; any = true; } m = Blank(); }
@@ -44,5 +50,6 @@ Get-Process SystemPropertiesPerformance, SystemPropertiesAdvanced -ErrorAction S
 if ([Disp]::Now() -notmatch "^${W}x${H}" -and (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue)) { try { Set-DisplayResolution -Width $W -Height $H -Force -ErrorAction Stop | Out-Null } catch { "Set-DisplayResolution: $_" } }
 Start-Sleep -Milliseconds 800
 "now: $([Disp]::Now())"
+if ($env:GRID -match '@([\d.]+)$') { [Disp]::Scale([int](100 * [double]$Matches[1])) }  # GRID=20@1.5: the way most laptops are set
 Get-CimInstance Win32_VideoController | ForEach-Object { "display: $($_.Name), driver $($_.DriverVersion)" }
 exit 0

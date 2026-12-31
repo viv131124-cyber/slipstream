@@ -75,6 +75,15 @@ inline bool toFront(HWND h) {
   if (GetForegroundWindow() != h) { INPUT i[2]{}; i[0].type = i[1].type = INPUT_KEYBOARD; i[0].ki.wVk = i[1].ki.wVk = VK_LMENU; i[1].ki.dwFlags = KEYEVENTF_KEYUP; i[0].ki.dwExtraInfo = i[1].ki.dwExtraInfo = SLIP_MAGIC; SendInput(1, &i[0], sizeof(INPUT)); SetForegroundWindow(h); SendInput(1, &i[1], sizeof(INPUT)); }  // Windows allows it while Alt is down
   for (int k = 0; k < 20 && GetForegroundWindow() != h; k++) Sleep(5); return GetForegroundWindow() == h;
 }
+// Our typing bar and the keyboard. Electron has a switch for this ("focusable"), but turning that off also hands the keyboard to the next window in Windows' own order, and behind our layer that is the taskbar: what is typed next opens the Start menu.
+// So that switch stays as it is, Windows is told once that our layer is never the next one, and the keyboard goes straight back to the very window it came from.
+inline void neverNext(HWND h) { if (!IsWindow(h)) return; const LONG_PTR s = GetWindowLongPtrW(h, GWL_EXSTYLE); if (!(s & WS_EX_NOACTIVATE)) SetWindowLongPtrW(h, GWL_EXSTYLE, s | WS_EX_NOACTIVATE); }
+inline std::atomic<HWND> g_barFrom{nullptr};
+inline void takeKeyboard(HWND h) { HWND f = GetForegroundWindow(); if (f && !isOwn(f) && !isNobody(f) && !isStart(f)) g_barFrom = f; toFront(h); }
+inline void giveKeyboard(HWND h) {
+  HWND b = g_barFrom.exchange(nullptr); if (GetForegroundWindow() != h) return;  // they have gone somewhere else themselves
+  if (!b || !IsWindow(b) || !IsWindowVisible(b) || IsIconic(b) || isNobody(b)) b = frontWindow(); if (b || (b = GetShellWindow())) toFront(b);
+}
 // What is typed must land in the window they work in, also right after the keyboard was with our own bar, the taskbar or nobody.
 inline void keysToFront() { HWND f = GetForegroundWindow(); if (f && !isOwn(f) && !isNobody(f)) return; HWND w = frontWindow(); if (w) toFront(w); }
 // A window that comes up between the look at the screen and the click must not get the click: it may well have a button of its own in that place.

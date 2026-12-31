@@ -10,7 +10,7 @@ class Engine extends EventEmitter {
   constructor({ hands, brain, ui, settings = {}, log = () => {}, listen = {} }) {
     super(); Object.assign(this, { hands, brain, ui, settings, log, listen }); this.on_ = false; this.mode = null; this.cand = null; this.gen = 0; this.run = null; this.did = []; this.fast = Promise.resolve(); this.asking = null; this.lastSaid = ''; this.title = ''; this.turns = 0; this.times = []; this.taskT = 0; this.lastStep = 'none'; this.pendingFix = ''; this.noes = []; this.stops = 0;
     this.voice = new Voice({ ctx: () => this.ctx(), now: () => performance.now(), fire: (s, m) => this.fire(s, m), think: (t, o) => this.think(t, o), release: (t) => this.over(t), drop: () => this.drop(), consume: (t) => this.listen.consume && this.listen.consume(t), heard: (t, f) => this.ui('heard', { text: t, final: f }), typeStart: (s) => { this.unseen = !!(s && s.unseen); this.label('Typing'); this.acting(true); }, typeMore: (t) => { const unseen = this.unseen; return this.quick(() => this.hands.do({ op: 'type', text: this.line(t), unseen })); }, typeFix: (n, t) => this.quick(async () => { for (; n > 0; n -= 100) await this.hands.do({ op: 'keys', combo: 'backspace', repeat: Math.min(100, n) }); if (t) await this.hands.do({ op: 'type', text: this.line(t) }); }), typeEnd: () => this.quick(async () => { this.did.push('typed what they dictated'); this.rest(); }) });
-    const l = hands.link; l.on('user', () => this.takeover()); l.on('esc', (e) => { if (this.asking) return this.answer(false); if (e.twice && this.on_) this.stopTask('esc') || this.end(); }); l.on('tab', () => this.answer(true)); l.on('hit', (e) => { const v = this.hands.view; if (v) this.ui('cursor', { x: v.ox + e.x, y: v.oy + e.y, ms: 0, click: true, raw: true }); });
+    const l = hands.link; l.on('user', (e) => this.takeover(e && e.kind)); l.on('esc', (e) => { if (this.asking) return this.answer(false); if (e.twice && this.on_) this.stopTask('esc') || this.end(); }); l.on('tab', () => this.answer(true)); l.on('hit', (e) => { const v = this.hands.view; if (v) this.ui('cursor', { x: v.ox + e.x, y: v.oy + e.y, ms: 0, click: true, raw: true }); });
     hands.onCursor = (c) => this.ui('cursor', c);
   }
   // A spoken line break would run a command in a terminal. There it is a space; "press enter" runs it.
@@ -150,7 +150,7 @@ class Engine extends EventEmitter {
 
   // --- stopping. Returns true if there was something to stop.
   stopTask(why) { this.stops++; const was = !!(this.run || this.cand || this.asking || this.active || this.turning); this.turning = null; clearTimeout(this.turnT); this.typingNow = false; this.drop(); if (this.run) { const r = this.run; this.kill(r); this.brain.keep(r.ask, r.lines.join('\n')); this.run = null; } if (this.asking) this.answer(false); this.hands.cancel(); this.voice.typed = null; this.firstT = 0; this.active = false; this.ui('working', { on: false }); if (was) { this.ui('stopped', { why }); this.emit('stopped', why); } this.rest(); return was; }
-  takeover() { if (!this.run && !this.active) return; this.stopTask('person'); this.ui('yours', {}); }
+  takeover(kind) { if (!this.run && !this.active) return; if (kind) this.log('they took over:', kind); this.stopTask('person'); this.ui('yours', {}); }
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const place = (p) => (p.name ? `"${p.name}"` : p.el ? String(p.el) : p.box ? p.box.join(',') : `${p.x},${p.y}`);
