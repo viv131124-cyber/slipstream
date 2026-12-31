@@ -19,10 +19,10 @@ function plan({ me, version, login, copies = [], starts = [] }) {
 }
 
 // On its own feet: Windows would otherwise end what we have started together with us.
-const run = (file, args, ms = 150000) => new Promise((ok) => { let o = ''; try { const p = spawn(file, args, { windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'ignore'] }), t = setTimeout(() => ok({ e: new Error('no answer'), o }), ms); p.stdout.on('data', (d) => { o += d; }); p.on('error', (e) => { clearTimeout(t); ok({ e, o }); }); p.on('close', () => { clearTimeout(t); ok({ o }); }); } catch (e) { ok({ e, o }); } });
+const run = (file, args, ms = 640000) => new Promise((ok) => { let o = ''; try { const p = spawn(file, args, { windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'ignore'] }), t = setTimeout(() => ok({ e: new Error('no answer'), o }), ms); p.stdout.on('data', (d) => { o += d; }); p.on('error', (e) => { clearTimeout(t); ok({ e, o }); }); p.on('close', () => { clearTimeout(t); ok({ o }); }); } catch (e) { ok({ e, o }); } });
 async function tidy({ helper, me, version, login, start, log, exec = run }) {
   const a = await exec(helper, ['--older']); let found; try { found = JSON.parse(a.o); } catch { return null; } const p = plan({ me, version, login, ...found });
   if (p.start) { start(p.start.enabled); log('starts with Windows from its new place'); } for (const n of p.forget) await exec('reg.exe', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', n, '/f']);
-  for (const u of p.remove) { const r = await exec(helper, ['--away', u, me, String(process.pid)]); let d = {}; try { d = JSON.parse(r.o); } catch {} log('an older copy in the folder of this person:', d.ok ? 'removed' : 'could not be removed, ' + (d.err || (r.e && r.e.message) || 'code ' + d.code)); } return p;
+  for (const u of p.remove) { const r = await exec(helper, ['--away', u, me, String(process.pid)]); let d = {}; try { d = JSON.parse(r.o); } catch {} log('an older copy in the folder of this person:', d.ok ? (d.quick ? 'removed' : 'removed by its own uninstaller') : 'could not be removed, ' + (d.err || (r.e && r.e.message) || 'code ' + d.code)); } return p;
 }
 module.exports = { takeOver, plan, tidy, newer, ID, FIRST };

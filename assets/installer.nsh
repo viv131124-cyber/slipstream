@@ -4,7 +4,19 @@
 !define MUI_TEXTCOLOR "ECEEF8"
 !macro customHeader
   BrandingText "sideways.site"
+  !include "${BUILD_RESOURCES_DIR}\older.nsh"
 !macroend
+
+; Closing what runs and putting older versions away works without PowerShell: see older.nsh.
+!ifndef BUILD_UNINSTALLER
+  !macro customCheckAppRunning
+    !include "${BUILD_RESOURCES_DIR}\older-hook.nsh"
+  !macroend
+!else
+  !macro customCheckAppRunning
+    Call un.slipStop
+  !macroend
+!endif
 
 !macro SLIP_LOOK UN
   ; 1 in $R9 when the person uses high contrast
@@ -276,8 +288,9 @@
 !endif
 
 ; The very first test version (31 December 2026) had another name inside Windows. An older version is looked for by that name, so without this there would be two entries in the list of apps, or even two programs.
-; It goes away right before the new files are copied, like any other older version. The settings stay.
+; It goes away right before the new files are copied, like any other older version. The settings stay. older.nsh does that in one move; what is below runs its uninstaller, for when that was not possible.
 !define SLIP_FIRST "ff2daffc-8161-5b49-bac2-56db67581078"
+!define SLIP_FIRST_ID "site.sideways.slipstream"
 !define SLIP_LISTED "Software\Microsoft\Windows\CurrentVersion\Uninstall\${SLIP_FIRST}"
 !ifndef BUILD_UNINSTALLER
   !macro customInit

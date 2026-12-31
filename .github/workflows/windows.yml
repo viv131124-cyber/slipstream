@@ -36,7 +36,7 @@ jobs:
           $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
           $there = (Invoke-RestMethod -Headers $h "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" | ForEach-Object { $_ } | Where-Object name -eq 'Test build' | Select-Object -First 1).assets
           $what = '${{ matrix.what }}'; $get = [ordered]@{ 'Slipstream-Setup.exe' = ($what -eq 'look' ? 'Slipstream-Look.exe' : 'Slipstream-Setup.exe') }
-          if ($what.StartsWith('update')) { $get['older.exe'] = "Slipstream-Old-$($what.Split('-')[1]).exe" }  # only there while an update is being tested
+          if ($what.StartsWith('update')) { $old = $what.Split('-')[1]; $get['older.exe'] = ($old -eq 'Same' ? 'Slipstream-Setup.exe' : "Slipstream-Old-$old.exe") }  # only there while an update is being tested
           foreach ($to in $get.Keys) {
             $asset = $there | Where-Object name -eq $get[$to]
             if (-not $asset) { throw "$($get[$to]) is not there" }
@@ -70,11 +70,11 @@ jobs:
           $env:PSModulePath = $null; $dir = "$env:LOCALAPPDATA\Programs\slipstream"
           $ask = [ordered]@{ 'nothing' = 'exit 0'; 'is it there' = 'if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }'; 'is it allowed' = "if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 1 } else { exit 0 }"; 'what is running' = "if ((Get-CimInstance -ClassName Win32_Process | ? {`$_.Path -and `$_.Path.StartsWith('$dir', 'CurrentCultureIgnoreCase')}).Count -gt 0) { exit 0 } else { exit 1 }" }
           foreach ($bits in 'System32', 'SysWOW64') { foreach ($k in $ask.Keys) { $t = Get-Date; $p = Start-Process "C:\Windows\$bits\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile', '-NonInteractive', '-C', "`"$($ask[$k])`"" -PassThru -WindowStyle Hidden; $ok = $p.WaitForExit(120000); "$bits, ${k}: $([int]((Get-Date) - $t).TotalMilliseconds) ms$(if ($ok) { ', answer ' + $p.ExitCode } else { ', no answer' })"; if (-not $ok) { $p.Kill() } } }
-      - name: Installed over an older version  # update-<First or Later>-<it was for: me or all>-<the new one is for: me, all or other>
+      - name: Installed over an older version  # update-<First, Later or Same>-<it was for: me or all>-<the new one is for: me, all or other>[-held]
         if: startsWith(matrix.what, 'update')
         shell: pwsh
         run: |
-          $p = '${{ matrix.what }}'.Split('-'); node test/win/update.js setup/older.exe setup/Slipstream-Setup.exe $p[2] $p[3]
+          $p = '${{ matrix.what }}'.Split('-'); node test/win/update.js setup/older.exe setup/Slipstream-Setup.exe $p[2] $p[3] "$($p[4])"
       - name: What the app itself needs
         if: startsWith(matrix.what, 'app') || matrix.what == 'ear'
         shell: pwsh
