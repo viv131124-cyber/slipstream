@@ -6,3 +6,8 @@ out/
 .DS_Store
 test/win/clips/
 native/bin/slipstream-helper
+
+# never in here: the key that signs new versions
+*.key
+*.p12
+*.pem.key

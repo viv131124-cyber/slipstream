@@ -9,7 +9,6 @@ files:
   - package.json
   - "!**/.DS_Store"
   - "!**/node_modules/sherpa-onnx-!(node|${os}-${arch}|${platform}-${arch}){,/**}"  # only the speech library of the system it is packed for
-  - "!**/node_modules/@fontsource-variable/**"
   - "!**/node_modules/@anthropic-ai/sdk/src/**"
   - "!**/*.{map,d.ts,d.mts,md,ts}"
 extraResources:

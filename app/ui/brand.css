@@ -1,8 +1,10 @@
 /* The look of sideways.site: ink ground, hairlines instead of shadows, amber as the only accent, violet only for time and for the corridor. */
-@font-face{font-family:'JetBrains Mono';src:url(fonts/jetbrains-mono.woff2) format('woff2');font-weight:400 500;font-display:block}
-@font-face{font-family:Inter;src:url(fonts/inter.woff2) format('woff2');font-weight:100 900;font-display:block}
+@font-face{font-family:'Bricolage Grotesque';src:url(fonts/bricolage-grotesque.woff2) format('woff2');font-weight:200 800;font-display:block}
+@font-face{font-family:Figtree;src:url(fonts/figtree.woff2) format('woff2');font-weight:300 900;font-display:block}
+@font-face{font-family:Figtree;src:url(fonts/figtree-ext.woff2) format('woff2');font-weight:300 900;font-display:block;unicode-range:U+100-113,U+116-127,U+12A-12B,U+12E-130,U+132-137,U+139-13E,U+141-148,U+14A-14D,U+150-151,U+154-161,U+164-165,U+16A-17E,U+1CD-1CE,U+218-21B,U+237,U+2C7,U+2DD,U+306-307,U+30A-30C,U+326-328,U+1E80-1E85,U+1E9E,U+1EF2-1EF3,U+2020,U+20B9}
+@font-face{font-family:'JetBrains Mono';src:url(fonts/jetbrains-mono.woff2) format('woff2');font-weight:100 800;font-display:block}
 :root{--ink:#0b0e24;--deep:#151a3d;--line:#2a3166;--paper:#eceef8;--muted:#9ba1c9;--amber:#ffb13b;--violet:#7b86ff;
---display:'Bricolage Grotesque',Inter,'Arial Black',system-ui,sans-serif;--body:Figtree,Inter,'Segoe UI',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,'SF Mono',Consolas,monospace}
+--display:'Bricolage Grotesque','Arial Black',system-ui,sans-serif;--body:Figtree,'Segoe UI',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,'SF Mono',Consolas,monospace}
 *{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}button{border:0;background:none;cursor:default}
 /* The name, from the logo file itself: only the part with the letters is shown where the mark stands beside it anyway. */
 .site{display:block;flex:none;width:76px;height:22px;background:url(wordmark.png) -24.4px 50%/auto 22px no-repeat}

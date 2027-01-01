@@ -4,7 +4,8 @@ Slipstream is built with work by other people:
 - sherpa-onnx, by the k2-fsa project. Apache License 2.0, https://github.com/k2-fsa/sherpa-onnx
 - ONNX Runtime, by Microsoft. MIT License, https://github.com/microsoft/onnxruntime
 - Silero VAD, by the Silero team. MIT License, https://github.com/snakers4/silero-vad
-- Inter typeface, by The Inter Project Authors. SIL Open Font License 1.1, https://github.com/rsms/inter
+- Bricolage Grotesque typeface, by The Bricolage Grotesque Project Authors. SIL Open Font License 1.1, https://github.com/ateliertriay/bricolage
+- Figtree typeface, by The Figtree Project Authors. SIL Open Font License 1.1, https://github.com/erikdkennedy/figtree
 - JetBrains Mono typeface, by The JetBrains Mono Project Authors. SIL Open Font License 1.1, https://github.com/JetBrains/JetBrainsMono
 - Electron and Chromium. MIT and other licenses, see LICENSES.chromium.html in the installation folder (on a Mac: beside this file)
 - Anthropic TypeScript SDK (MIT) and undici (MIT)
