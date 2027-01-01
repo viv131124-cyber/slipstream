@@ -138,9 +138,9 @@ struct Focus {
   static bool takesText(AXUIElementRef e) { if (!e) return false; const std::string r = axStr(e, kAXRoleAttribute); if (r == "AXTextField" || r == "AXTextArea" || r == "AXComboBox") return true; if (r == "AXWebArea" || !has(e, kAXSelectedTextRangeAttribute)) return false; Boolean b = false; return AXUIElementIsAttributeSettable(e, kAXValueAttribute, &b) == kAXErrorSuccess && b; }
   static bool inText() { El f = now(); return takesText(f.p); }
   static void ready(double most) { const double t0 = nowMs(); while (!stopped() && !inText() && nowMs() - t0 < most) waitMs(20); }
-  // Waits until the program has dealt with every key sent so far. It answers questions between two keys, so a few answers after the last one has left are enough.
+  // Waits until the program has dealt with every key sent so far. It answers questions between two keys, so it is asked once for each key that has been sent since the last time.
   static void through() {
-    const int64_t n = g_sent; if (g_done >= n) return; const double t0 = nowMs(), most = g_counted && !IsSecureEventInputEnabled() ? 500 : 45; while (g_passed < n && nowMs() - t0 < most) waitMs(0.5); waitMs(1); const pid_t p = activePid(); CF<CFTypeRef> v; for (int k = 0; p && p != g_us && k < 4; k++) if (AXUIElementCopyAttributeValue(axApp(p), kAXRoleAttribute, v.out()) != kAXErrorSuccess) break; g_done = n;
+    const int64_t n = g_sent; if (g_done >= n) return; const double t0 = nowMs(), most = g_counted && !IsSecureEventInputEnabled() ? 500 : 45; while (g_passed < n && nowMs() - t0 < most) waitMs(0.5); waitMs(1); const pid_t p = activePid(); CF<CFTypeRef> v; const int64_t left = std::max<int64_t>(4, std::min<int64_t>(n - g_done, 200)); const double t1 = nowMs(); for (int64_t k = 0; p && p != g_us && k < left && nowMs() - t1 < 1500; k++) if (AXUIElementCopyAttributeValue(axApp(p), kAXRoleAttribute, v.out()) != kAXErrorSuccess) break; g_done = n;
   }
   // The same before the keyboard goes somewhere else, or the window it is in changes: a slow program gets the time to take everything, with one answer for every key. One that does not answer at all is not waited for.
   static void landed(double most = 3000) {

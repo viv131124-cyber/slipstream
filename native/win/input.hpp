@@ -149,8 +149,22 @@ inline bool mustShow(const std::string& combo, const Mark& m) {
   const DWORD a = LOWORD((DWORD)m.sel), b = HIWORD((DWORD)m.sel); const bool some = a != b; if (combo == "ctrl+a") return m.len > 0 && !(a == 0 && b > 0); if (combo == "backspace") return some || a > 0; if (combo == "delete" || combo == "left" || combo == "right") return some;
   return combo == "enter" || combo == "shift+enter" || combo == "space" || combo == "tab" || (combo.size() == 1 && isalnum((unsigned char)combo[0]));
 }
+// While somebody dictates, a word can turn out to be another one a moment later: then it is taken back, with all that came after it. At 8 ms for each letter that would be half a second for a few words.
+// So letters go away like they came: in bursts from the boxes that take those, and in the new Notepad by marking them and putting nothing in their place. "keys": one press after the other has to do it.
+inline std::string takeBack(int n, const Box& b) {
+  if (isNewNotepad(b)) {
+    DWORD_PTR sel = 0, r = 0; if (!SendMessageTimeoutW(b.h, EM_GETSEL, 0, 0, SMTO_ABORTIFHUNG, 1000, &sel)) return "keys"; const DWORD at = LOWORD((DWORD)sel); if ((DWORD)sel == 0xFFFFFFFF || at != HIWORD((DWORD)sel) || at < (DWORD)n) return "keys";
+    if (!SendMessageTimeoutW(b.h, EM_SETSEL, at - n, at, SMTO_ABORTIFHUNG, 2000, &r) || !SendMessageTimeoutW(b.h, EM_REPLACESEL, TRUE, (LPARAM)L"", SMTO_ABORTIFHUNG, 4000, &r)) return "the window did not answer"; return "";
+  }
+  if (!takesBursts(b)) return "keys"; Key k; keyOf("backspace", k); Stay stay; std::vector<INPUT> in; for (int i = 0; i < n; i++) {
+    if (in.empty()) { if (stopped()) return "cancelled"; if (stay.gone()) return ELSEWHERE; } for (int up = 0; up < 2; up++) { INPUT x{}; x.type = INPUT_KEYBOARD; x.ki.wVk = k.vk; x.ki.wScan = (WORD)MapVirtualKeyW(k.vk, MAPVK_VK_TO_VSC); x.ki.dwFlags = (k.ext ? KEYEVENTF_EXTENDEDKEY : 0) | (up ? KEYEVENTF_KEYUP : 0); x.ki.dwExtraInfo = SLIP_MAGIC; in.push_back(x); }
+    if (in.size() >= 24 || i + 1 == n) { SendInput((UINT)in.size(), in.data(), sizeof(INPUT)); in.clear(); waitMs(1.5); }
+  }
+  return "";
+}
 inline std::string pressKeys(const std::string& combo, int repeat) {
   for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; } const Box b = boxNow(); const bool late = isNewNotepad(b); const double hold = takesBursts(b) ? 8 : 26; double most = 120; bool deaf = false; { const auto k = splitKeys(combo); auto has = [&](const char* x) { for (auto& s : k) if (!_stricmp(s.c_str(), x)) return true; return false; }; if (has("win") || has("super") || has("cmd") || has("meta") || has("windows") || (k.size() > 1 && (has("tab") || has("esc") || has("escape")))) landed();  /* Windows itself acts on these at once, before the window has read what came first */ owes(b.h, std::max(1, std::min(100, repeat)) * (2 * (int)k.size() + 1)); }
+  if (combo == "backspace" && repeat > 3) { const std::string e = takeBack(std::min(100, repeat), b); if (e != "keys") return e; }
   for (int r = 0; r < std::max(1, std::min(100, repeat)); r++) {
     if (stopped()) return "cancelled"; if (late) { const Mark was(b.h); const bool sure = !deaf && mustShow(combo, was); Held h(combo); double t = nowMs(); bool seen = false; while (!stopped() && nowMs() - t < (sure ? 1500 : most) && !(seen = !(Mark(b.h) == was))) waitMs(2); if (!seen) { most = 30; deaf = true; } continue; }
     { Held h(combo); if (h.k.size() > 1) waitMs(hold); } if (r + 1 < repeat) waitMs(8);

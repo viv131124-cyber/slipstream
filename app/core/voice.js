@@ -21,9 +21,18 @@ const ARROW = /^(?:left|right|up|down)$/;
 // What could still go on in a way that changes everything ("search for my messages" ... "in WhatsApp") waits until the sentence is really over.
 const WHOLE = 650, HANGS = 1250;  /* "... my messages from", and then they think */
 
+// --- comparing two readings of a text, letter by letter and word by word
+const NEAR = 40, FAR = 60; const head = (a, b) => { let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++; return k; }, bits = (t) => [...t.matchAll(/(\s*)(\S+)/g)].map((m) => ({ w: m[2], at: m.index + m[1].length, n: m[1].replace(/[^\n]+/g, '') + m[2].toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') }));  /* a new line before it makes it another word */
+// What both begin with, in whole words, without the last word of the newer one: that may still be growing.
+const agreed = (now, was, less = 1) => { const a = now.split(/(?<=\s)/), b = was.split(/(?<=\s)/); let k = 0; while (k < a.length - less && k < b.length && a[k] === b[k]) k++; return a.slice(0, k).join(''); };
+// The first word from which on it has to be written anew: another word, or another comma or capital in the last `near` letters. -1: none.
+const differ = (a, b, len, near) => { for (let i = 0; i < a.length && i < b.length; i++) if (a[i].n !== b[i].n || (a[i].w !== b[i].w && len - a[i].at <= near)) return i; return -1; };
+// Everything from the i-th word on is written anew, or only from the letter on where that one begins to be another: the places of it in both.
+const split = (have, want, a, b, i) => { const x = i ? a[i - 1].at + a[i - 1].w.length : 0, y = i ? b[i - 1].at + b[i - 1].w.length : 0, k = head(have.slice(x), want.slice(y)); return [x + k, y + k]; };
+
 class Voice {
   // h: { ctx() , fire(step), typeStart(), typeMore(text), typeFix(back, text), typeEnd(), think(text, {hold}), release(text), drop(), consume(t), heard(text, final), now() }
-  constructor(h) { this.h = h; this.slow = 1; this.cuts = 0; this.cutT = -1e9; this.spent = 0; this.nameT = -1e9; this.clear(); this.typed = null; this.saidT = 0; }
+  constructor(h) { this.h = h; this.slow = 1; this.cuts = 0; this.cutT = -1e9; this.spent = 0; this.nameT = -1e9; this.fixT = -1e9; this.clear(); this.typed = null; this.saidT = 0; }
   clear() { this.hist = []; this.fired = []; this.did = []; this.upto = 0; this.many = 0; this.prefix = ''; this.only = false; this.done = ''; this.low = ''; this.spec = null; this.waitT = 0; this.lastText = ''; this.lastAt = 0; this.words = []; }
   full(t) { return (this.prefix + ' ' + t).trim(); }
   // What the words mean. After "click Compose" the list of what is on the screen is made anew, and the same words are read once more: they still mean the click that has been done, not another one, even when the button is gone by now.
@@ -90,16 +99,21 @@ class Voice {
   // "type ..." is written while it is being spoken: words count as settled once two readings agree and newer words follow them.
   dictate(s, e, before, closing) {
     const all = (t) => tidy((this.done + ' ' + t).trim()), now = all(s.text), was = before && before.op === 'type' ? all(before.text) : ''; if (this.typed === null) { if (!now || (!was && !e.end && !(e.quiet >= 200))) return; this.typed = ''; this.h.typeStart(s); if (!closing && !e.end) this.begin(s, e); }
-    let stable = ''; if (e.end || closing || e.quiet > 180) stable = now; else { const a = now.split(/(?<=\s)/), b = was.split(/(?<=\s)/); let k = 0; while (k < a.length - 1 && k < b.length && a[k] === b[k]) k++; stable = a.slice(0, k).join('').replace(OPEN, ''); }
-    this.write(stable, e.end || closing || e.quiet > 180); if (e.end) this.endType();
+    if (e.end || closing || e.quiet > 180) this.write(now); else { const o = this.hist[this.hist.length - 3], t = o && o.p.steps.find((x) => x.op === 'type'), two = agreed(now, was); this.go(two.replace(OPEN, ''), t ? agreed(two, all(t.text), 0) : ''); } if (e.end) this.endType();
   }
   first(text) { const c = this.h.ctx(), t = text.replace(STUCK, ''); if (t && t !== text) { const p = parse(t, c); if (p.steps.length) return p; } if (count(text) > 3) return null; const p = parse('open ' + text, c), s = p.steps[0]; return p.steps.length === 1 && !p.rest && s.op === 'launch' && s.q >= 0.93 ? { ...p, steps: [{ ...s, pace: 'careful' }] } : null; }
   // From here on only what they dictate is listened to. The word "type" itself is easily heard as something else a moment later ("Tipello, how are you"), and then nobody would know any more that this is dictation.
   begin(s, e) { const k = (e.words || []).length - count(s.text), w = k > 0 && e.words[k]; if (!w) return; this.before(e.words, k); const p = writing(s.text); this.only = true; this.fired = []; this.hist = [{ text: s.text, p, sigs: p.steps.map(sig) }]; }
-  write(want, fix) {
-    const have = this.typed; if (want === have) return; if (want.startsWith(have)) { this.h.typeMore(want.slice(have.length)); this.typed = want; return; } if (!fix) return;
-    let k = 0; while (k < have.length && k < want.length && have[k] === want[k]) k++; this.h.typeFix(have.length - k, want.slice(k)); this.typed = want;
+  // While they talk: `want` is what the last two readings agree on, `firm` what the last three do. Commas and capitals often change once more when more of the sentence is known. Close to the end that is corrected at once, as long as it is only a few letters; further back it stays as it is. So the words keep coming, and there is never much to be written once more.
+  go(want, firm) {
+    const have = this.typed; if (!want || want === have) return; if (want.startsWith(have)) return this.more(want.slice(have.length)); const a = bits(have), b = bits(want), i = differ(a, b, have.length, NEAR); if (i < 0) { if (b.length > a.length) this.from(have, want, a, b, a.length); return; }
+    if (split(have, want, a, b, i)[0] >= have.length) return this.from(have, want, a, b, i);  /* nothing has to be taken back for it */ const f = bits(firm)[i], t = this.h.now(); if (!f || f.w !== b[i].w || b.length < a.length - 2 || t - this.fixT < (have.length - a[i].at > NEAR ? 1500 : 700)) return; this.fixT = t; this.from(have, want, a, b, i);
   }
+  // They have paused, or that was all: now it has to be right.
+  write(want) { const have = this.typed; if (want === have) return; if (want.startsWith(have)) return this.more(want.slice(have.length)); const a = bits(have), b = bits(want), i = differ(a, b, have.length, FAR); this.from(have, want, a, b, i < 0 ? Math.min(a.length, b.length) : i); }
+  from(have, want, a, b, i) { const [x, y] = split(have, want, a, b, i); if (x < have.length || y < want.length) this.back(have, x, want.slice(y)); }
+  more(x) { this.typed += x; this.h.typeMore(x); }
+  back(have, k, x) { this.typed = have.slice(0, k) + x; if (k < have.length) this.h.typeFix(have.length - k, x); else this.h.typeMore(x); }
   endType() { if (this.typed !== null) { this.typed = null; this.h.typeEnd(); } }
 
   pause(e) {

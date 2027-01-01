@@ -74,5 +74,7 @@ inline std::string typeIn(const std::string& t, double gap, int most) {
 }
 inline std::string pressKeys(const std::string& combo, int repeat) {
   for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) return "unknown key: " + n; } repeat = std::max(1, std::min(100, repeat));
+  /* While somebody dictates, a word can turn out to be another one a moment later: then it is taken back, with all that came after it. One letter at a time that would be half a second for a few words, so eight go at once. */
+  if (combo == "backspace" && repeat > 3) { Key k; keyOf("backspace", k); const pid_t to = activePid(); for (int r = 0; r < repeat; r++) { if (r % 8 == 0) { if (stopped()) return "cancelled"; if (activePid() != to) { waitMs(20); if (activePid() != to) return ELSEWHERE; } } sendKey(k, false, 0); sendKey(k, true, 0); if (r % 8 == 7) waitMs(4); } return ""; }
   for (int r = 0; r < repeat; r++) { if (stopped()) return "cancelled"; { Held h(combo); waitMs(h.k.size() > 1 ? 10 : 3); } if (r + 1 < repeat) waitMs(8); } return "";
 }
