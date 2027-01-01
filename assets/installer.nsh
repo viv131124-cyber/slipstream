@@ -299,6 +299,17 @@
       ${endif}
       ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
     FunctionEnd
+    ; After an update that was started from Slipstream itself there is nothing left to choose: the last page stays away, and the new version opens.
+    Function slipDone
+      ${if} ${isUpdated}
+      ${andIf} ${isForceRun}
+        HideWindow
+        Call StartApp
+        SetErrorLevel 0
+        Quit
+      ${endIf}
+    FunctionEnd
+    !define MUI_PAGE_CUSTOMFUNCTION_PRE slipDone
     !define MUI_FINISHPAGE_RUN
     !define MUI_FINISHPAGE_RUN_FUNCTION "StartApp"
     !define MUI_FINISHPAGE_NOREBOOTSUPPORT ; nothing here ever needs a restart, so the last page never offers one
@@ -385,6 +396,7 @@
   ${ifNot} ${isUpdated}
     SetShellVarContext current
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+    RMDir /r "$LOCALAPPDATA\slipstream-updater" ; where new versions are fetched to
     IfFileExists "$APPDATA\Slipstream\settings.json" 0 keepData
     MessageBox MB_YESNO|MB_ICONQUESTION "Also delete your Slipstream settings, history and saved Claude key?" /SD IDNO IDNO keepData
       RMDir /r "$APPDATA\Slipstream"

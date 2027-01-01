@@ -1,5 +1,5 @@
-// Packs dist/mac-arm64/Slipstream.app into dist/Slipstream.dmg, with nothing but what macOS brings along. Run on a Mac: node native/dmg.js
-const { execFileSync, spawnSync } = require('child_process'); const fs = require('fs'), os = require('os'), path = require('path'); const ROOT = path.join(__dirname, '..'), at = (...p) => path.join(ROOT, ...p), APP = at('dist/mac-arm64/Slipstream.app'), OUT = at('dist/Slipstream.dmg'), NAME = 'Slipstream'; const run = (c, ...a) => execFileSync(c, a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+// Packs dist/mac-arm64/Slipstream.app into dist/Slipstream.dmg, with nothing but what macOS brings along. Run on a Mac: node native/dmg.js. SLIP_DIST: another folder than dist.
+const { execFileSync, spawnSync } = require('child_process'); const fs = require('fs'), os = require('os'), path = require('path'); const ROOT = path.join(__dirname, '..'), at = (...p) => path.join(ROOT, ...p), DIST = process.env.SLIP_DIST || 'dist', APP = path.resolve(ROOT, DIST, 'mac-arm64/Slipstream.app'), OUT = path.resolve(ROOT, DIST, 'Slipstream.dmg'), NAME = 'Slipstream'; const run = (c, ...a) => execFileSync(c, a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 // What the Finder keeps about a folder: how its window looks and where the icons are. The file is a small tree with one leaf, in blocks whose sizes are powers of two.
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0); return b; }, wide = (s) => { const b = Buffer.from(s, 'utf16le'); return b.swap16(); };
@@ -14,11 +14,11 @@ const plist = (o) => { const x = (v) => (typeof v === 'boolean' ? `<${v}/>` : ty
 const spot = (x, y) => Buffer.concat([u32(x), u32(y), Buffer.from('ffffffffffff0000', 'hex')]), real = (n) => ({ real: n });
 
 const whole = () => fs.existsSync(path.join(run('xcrun', '--show-sdk-path').trim(), 'System/Library/Frameworks/Foundation.framework/Headers/NSURLSession.h'));  /* some installations of Apple's tools miss this header; build.js has more about it */
-const t0 = Date.now(), say = (s) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} s  ${s}`); if (!fs.existsSync(APP)) throw new Error('dist/mac-arm64/Slipstream.app is not there');
+const t0 = Date.now(), say = (s) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} s  ${s}`); if (!fs.existsSync(APP)) throw new Error(`${APP} is not there`);
 // What the empty program that this one is built on brought along and this one never uses.
 fs.rmSync(path.join(APP, 'Contents/Resources/default_app.asar'), { force: true }); for (const k of ['NSCameraUsageDescription', 'NSBluetoothAlwaysUsageDescription', 'NSBluetoothPeripheralUsageDescription', 'NSAudioCaptureUsageDescription']) spawnSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :' + k, path.join(APP, 'Contents/Info.plist')]);
-// Signed for the computer it runs on, without a name: Apple's chips run nothing unsigned, and there is no Apple certificate behind this program.
-run('xattr', '-cr', APP); run('codesign', '--force', '--sign', '-', '--identifier', 'site.sideways.slipstream.helper', path.join(APP, 'Contents/Resources/native/bin/slipstream-helper')); run('codesign', '--force', '--deep', '--sign', '-', APP); run('codesign', '--verify', '--deep', '--strict', APP); say('signed'); if (process.argv.includes('--sign-only')) process.exit(0);
+// Apple's chips run nothing unsigned, and there is no certificate of Apple behind this program: sign.js has what it is signed with.
+say(require('./sign').app(APP) ? 'signed with our certificate' : 'signed for this computer only: the key for new versions is not here'); if (process.argv.includes('--sign-only')) process.exit(0);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'slip-dmg-')), rw = path.join(tmp, 'rw.dmg'), mark = path.join(tmp, 'mark'); run('xcrun', 'clang++', ...(whole() ? [] : ['-I', at('native/mac/standin')]), '-fobjc-arc', '-O1', '-Wno-deprecated-declarations', at('native/mac/mark.mm'), '-framework', 'Foundation', '-framework', 'CoreServices', '-o', mark);
 const mb = Math.ceil(+run('du', '-sk', APP).split('\t')[0] / 1024) + 60; run('hdiutil', 'create', '-size', mb + 'm', '-fs', 'HFS+', '-volname', NAME, '-layout', 'SPUD', rw); const got = run('hdiutil', 'attach', rw, '-nobrowse', '-noautoopen', '-noverify', '-owners', 'off'), V = (got.match(/\/Volumes\/.*$/m) || [''])[0].trim(); if (!V) throw new Error('not mounted: ' + got);
 try {

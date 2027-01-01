@@ -93,7 +93,7 @@
   FunctionEnd
 !macroend
 
-; Asks before anything is closed, and says so when something cannot be closed.
+; Asks before anything is closed, and says so when something cannot be closed. An update that the person has said yes to in Slipstream itself (app/update.js) does not ask again.
 !macro SLIP_STOP UN
   Function ${UN}slipStop
     Push $R0 ; how many are running
@@ -110,8 +110,10 @@
     StrCpy $R2 0
     Call ${UN}slipCount
     ${if} $R0 > 0
-      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK +2
-      Quit
+      ${ifNot} ${isUpdated}
+        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK +2
+        Quit
+      ${endIf}
       StrCpy $R2 1
       StrCpy $R3 0
       ${do}
