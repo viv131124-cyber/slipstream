@@ -81,6 +81,9 @@ jobs:
         shell: pwsh
         run: |
           $p = '${{ matrix.what }}'.Split('-'); node test/win/selfupdate.js setup/before.exe setup $p[1] "$($p[2])"
+      - name: The saved key after a hard end
+        if: matrix.what == 'key'
+        run: node test/win/key.js setup/Slipstream-Setup.exe
       - name: What the app itself needs
         if: startsWith(matrix.what, 'app') || matrix.what == 'ear'
         shell: pwsh
