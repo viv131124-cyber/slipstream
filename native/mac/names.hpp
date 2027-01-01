@@ -47,7 +47,7 @@ struct Names {
 
   ~Names() { drop(); }
   static void free(std::vector<AXUIElementRef>& v) { for (auto e : v) if (e) CFRelease(e); v.clear(); }
-  void drop() { free(kept); free(barKept); for (auto& o : olds) free(o.kept); olds.clear(); }
+  void drop() { free(kept); free(barKept); for (auto& o : olds) free(o.kept); olds.clear(); for (auto& h : held) CFRelease(h.second); held.clear(); }
   void shelve() { if (gen) { Old o; o.gen = gen; o.kept.swap(kept); olds.push_back(std::move(o)); while (olds.size() > 8) { free(olds.front().kept); olds.pop_front(); } } gen++; }
   bool full() const { return last.size() >= most || seenN > 4000 || nowMs() > end; }
 

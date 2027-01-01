@@ -113,7 +113,7 @@ static void uiRun(Json& j) {
   if (op == "ui") {
     double t0 = nowMs(); HWND f = frontWindow(); const int tops = noteTops(f); auto& v = g_uia.scan(f, j["texts"].yes(), (size_t)std::max(10, std::min(800, j["max"].i(260)))); std::string a = "["; for (size_t i = 0; i < v.size(); i++) { if (i) a += ','; a += elemJson(v[i]); } a += "]";
     W w; w.k("ok").v(true).k("gen").v(g_uia.gen).k("tops").v(tops).k("ms").v(nowMs() - t0); if (f) front(w, f); w.k("els").raw(a); reply(id, w);
-  } else if (op == "where") { RECT r; if (g_uia.where(j["gen"].i(0), j["i"].i(), r, j["hold"].i(0))) { W w; w.k("ok").v(true).k("x").v(r.left).k("y").v(r.top).k("w").v(r.right - r.left).k("h").v(r.bottom - r.top); if (j.has("win")) w.k("over").v(overIt((HWND)(intptr_t)(long long)j["win"].num(), POINT{(r.left + r.right) / 2, (r.top + r.bottom) / 2})); reply(id, w); } else fail(id, "it is no longer there"); }
+  } else if (op == "where") { RECT r; const double t0 = nowMs(); if (g_uia.where(j["gen"].i(0), j["i"].i(), r, j["hold"].i(0))) { W w; w.k("ok").v(true).k("x").v(r.left).k("y").v(r.top).k("w").v(r.right - r.left).k("h").v(r.bottom - r.top); if (j.has("win")) w.k("over").v(overIt((HWND)(intptr_t)(long long)j["win"].num(), POINT{(r.left + r.right) / 2, (r.top + r.bottom) / 2})); w.k("ms").v(nowMs() - t0); reply(id, w); } else fail(id, "it is no longer there"); }
   else if (op == "selection") { W w; w.k("ok").v(true).k("text").v(g_uia.selection(j["all"].yes())); reply(id, w); }
 }
 

@@ -25,7 +25,7 @@ struct Uia {
   struct Old { int gen; std::vector<IUIAutomationElement*> kept; std::vector<RECT> r; }; std::deque<Old> olds; int gen = 0;  // earlier lists: the AI may still be answering about them
   std::vector<Elem> bar; std::vector<IUIAutomationElement*> barKept; HWND barWin = nullptr, barFor = nullptr; double barT = 0;  // the taskbar, as it was a moment ago
   void dropBar() { for (auto* e : barKept) e->Release(); barKept.clear(); bar.clear(); }
-  void drop() { dropBar(); for (auto* e : kept) if (e) e->Release(); kept.clear(); for (auto& o : olds) for (auto* e : o.kept) if (e) e->Release(); olds.clear(); }
+  void drop() { dropBar(); for (auto* e : kept) if (e) e->Release(); kept.clear(); for (auto& o : olds) for (auto* e : o.kept) if (e) e->Release(); olds.clear(); for (auto& h : held) h.second->Release(); held.clear(); }
   void shelve() { if (gen) { Old o; o.gen = gen; o.kept.swap(kept); for (auto& e : last) o.r.push_back(e.r); olds.push_back(std::move(o)); while (olds.size() > 8) { for (auto* e : olds.front().kept) if (e) e->Release(); olds.pop_front(); } } gen++; }
 
   bool init() {

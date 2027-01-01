@@ -42,7 +42,7 @@ class Engine extends EventEmitter {
     if (this.keeping) return; this.keeping = true; let last = 0;
     try { while (this.on_ && this.tied.size) {
       await sleep(80); const t = performance.now(); if (this.hands.changeT < t - 700 && t - last < 1000) continue; last = t;
-      for (const [n, o] of [...this.tied]) { if (t < (o.rest || 0)) continue; const a = performance.now(), b = await this.hands.now(o).catch(() => undefined), ms = performance.now() - a, s = b ? [b.x, b.y, b.w, b.h].join() : ''; if (ms > 25) o.rest = a + Math.min(3000, ms * 8); /* a program that answers slowly is asked less often: the lists of the screen wait in the same line */ if (b === undefined || !this.tied.has(n)) continue; if (b) o.gone = 0; else if (!o.gone) o.gone = t; if (s === o.s || (!b && t - o.gone < 240)) continue; o.s = s; this.ui('near', b ? { n, ...b } : { n, away: true }); }
+      for (const [n, o] of [...this.tied]) { if (t < (o.rest || 0)) continue; const b = await this.hands.now(o).catch(() => undefined), s = b ? [b.x, b.y, b.w, b.h].join() : ''; if (o.ms > 25) o.rest = performance.now() + Math.min(2000, o.ms * 6); /* a program that answers slowly is asked less often: the lists of the screen wait in the same line */ if (b === undefined || !this.tied.has(n)) continue; if (b) o.gone = 0; else if (!o.gone) o.gone = t; if (s === o.s || (!b && t - o.gone < 240)) continue; o.s = s; this.ui('near', b ? { n, ...b } : { n, away: true }); }
     } } finally { this.keeping = false; }
   }
   untie(n) { this.tied.delete(n); }

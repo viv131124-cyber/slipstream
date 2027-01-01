@@ -57,7 +57,7 @@ class Hands {
   // Waits for the list for a little longer than it usually takes (and longer still when it has to wait for another one that is being made). One that takes far too long is not waited for: the picture says enough to go on with.
   // The first time in a browser window, the page is worth waiting for a little longer: without it there is only the frame of the window.
   async listed(v) {
-    if (v.wait) { const s = this.usual(v.hwnd), ms = s === undefined ? 700 : s > 600 ? 60 : Math.min(800, Math.max(200, s * (v.behind ? 2.2 : 1.3))); await Promise.race([v.wait, sleep(ms)]); if (v.wait) this.log(`no list after ${Math.round(ms)} ms (${s === undefined ? 'the first one' : 'usually ' + Math.round(s)}${v.behind ? ', behind another one' : ''}): only the picture`); }
+    if (v.wait) { const s = this.usual(v.hwnd), ms = s === undefined ? 700 : s > 600 ? 60 : Math.min(800, Math.max(450, s * (v.behind ? 2.2 : 1.3))); await Promise.race([v.wait, sleep(ms)]); if (v.wait) this.log(`no list after ${Math.round(ms)} ms (${s === undefined ? 'the first one' : 'usually ' + Math.round(s)}${v.behind ? ', behind another one' : ''}): only the picture`); }
     if (v.lazy && v.page && !this.ripe.has(v.hwnd) && !(this.usual(v.hwnd) > 600)) await Promise.race([v.page, sleep(900)]); while (v.next) v = v.next; return v.moved ? this.look(true) : v;
   }
   // Browsers, and apps that are made of web pages, only build the list of what is on a page once somebody has asked for it, and say nothing when it is ready or different: on the screen nothing moves.
@@ -180,7 +180,7 @@ class Hands {
   }
   // Where it is now. null: it is gone, scrolled away, or another window lies over it. undefined: no answer in time, so nobody can say.
   async now(o, twice) {
-    const w = o.gen ? await this.link.request({ op: 'where', i: o.e.i, gen: o.gen, hold: o.hold, ...(o.hwnd ? { win: o.hwnd } : {}) }, 600).catch(() => undefined) : null; if (w === undefined) return w;
+    const w = o.gen ? await this.link.request({ op: 'where', i: o.e.i, gen: o.gen, hold: o.hold, ...(o.hwnd ? { win: o.hwnd } : {}) }, 600).catch(() => undefined) : null; if (w === undefined) return w; o.ms = w && w.ms;  /* how long the program took, without the time in the line */
     if (!w || !w.ok) { /* drawn again by the page: the one of the same name in the newest list */ if (twice || (o.hwnd && this.elsOf !== o.hwnd)) return null; const far = (x) => Math.hypot(x.x - o.e.x, x.y - o.e.y), s = this.els.filter((x) => x !== o.e && x.n === o.e.n && x.r === o.e.r && this.genOf.get(x) && (o.e.n || far(x) < 6)); if (!s.length) return null; o.e = s.reduce((a, x) => (far(x) < far(a) ? x : a)); o.gen = this.genOf.get(o.e); o.hold = ++this.holds; return this.now(o, true); }
     return w.over || !this.seen(w, o.e) ? null : { x: w.x, y: w.y, w: w.w, h: w.h, ...(o.off ? { px: w.x + o.off[0], py: w.y + o.off[1] } : {}) };
   }
