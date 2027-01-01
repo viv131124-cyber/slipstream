@@ -21,7 +21,7 @@ const KEEPS = MAC ? /textedit|\bnotes\b|stickies/i : /notepad/i;
 const whole = (o) => ({ x: Math.round(o.x + o.w / 2), y: Math.round(o.y + o.h / 2), box: [o.x, o.y, o.w, o.h] });  // the middle of a thing, and all of it
 class Hands {
   constructor(link, { size = [1280, 800], onCursor = () => {}, log = () => {} } = {}) {
-    this.genOf = new WeakMap(); this.scrollT = -1e9; this.beats = []; this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.ripe = new Set();
+    this.genOf = new WeakMap(); this.homeOf = new WeakMap(); this.holds = 0; this.scrollT = -1e9; this.beats = []; this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.ripe = new Set();
     link.on('change', (e) => { if (e && e.calm === false) { this.old = true; return; }  /* only a video or something else that never stops moving: the picture is old, but nothing has happened */ this.dirty = true; this.changeT = performance.now(); this.beats.push({ t: this.changeT, n: (e && e.cells) || 1000 }); if (this.beats.length > 60) this.beats.shift(); if (this.alive) { clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.look().catch(() => {}), e && e.cells < 12 && this.changeT - this.scrollT < 1300 ? 600 : 60); } });  /* half a second after a scroll the button under the pointer lights up: no reason for another list, which would only be in the way of a click */
   }
   async begin() { await this.refreshApps(true); await this.refreshWindows(); }
@@ -47,8 +47,10 @@ class Hands {
       }); this.view = v; return v;
     })().finally(() => { if (this.busyLook === p) this.busyLook = null; }); this.busyLook = p; return p.then((v) => this.listed(v));
   }
-  known(u) { for (const e of u.els) this.genOf.set(e, u.gen); this.els = u.els; this.elsOf = u.hwnd; this.elsTops = u.tops; this.web = u.lazy; }
-  take(v, u) { for (const e of u.els) this.genOf.set(e, u.gen); v.els = u.els; v.gen = u.gen; if (v.tops === undefined) v.tops = u.tops; v.lazy = !!u.lazy; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) this.known(u); }
+  // Every thing knows the list it came in and the window it is in.
+  listedIn(u) { for (const e of u.els) { this.genOf.set(e, u.gen); this.homeOf.set(e, u.hwnd); } }
+  known(u) { this.listedIn(u); this.els = u.els; this.elsOf = u.hwnd; this.elsTops = u.tops; this.web = u.lazy; }
+  take(v, u) { this.listedIn(u); v.els = u.els; v.gen = u.gen; if (v.tops === undefined) v.tops = u.tops; v.lazy = !!u.lazy; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) this.known(u); }
   // Waits for the list for about as long as the last one took. One that takes far too long is not waited for: the picture says enough to go on with.
   // The first time in a browser window, the page is worth waiting for a little longer: without it there is only the frame of the window.
   async listed(v) {
@@ -78,7 +80,7 @@ class Hands {
   // The list, asked for again when it had to be made too early: they have scrolled once more, or things have moved while it was being made.
   // `stiff`: a window in whose list nothing ever moves (a map, a PDF) is not waited for a third time.
   async asked() {
-    const get = () => { this.begun = true; return this.link.request({ op: 'ui', max: 220, texts: true }, 6000).then((r) => { if (r && r.ok && r.els) for (const e of r.els) this.genOf.set(e, r.gen); return r; }, () => null); }; let u = null;
+    const get = () => { this.begun = true; return this.link.request({ op: 'ui', max: 220, texts: true }, 6000).then((r) => { if (r && r.ok && r.els) this.listedIn(r); return r; }, () => null); }; let u = null;
     for (let k = 0; k < 4; k++) {
       const s = this.rolled; if (!s) return u || get(); this.begun = false; await s.go; await this.landed(s); const was = s.last; u = await get(); if (this.rolled !== s) continue;
       if (u && u.ok && u.hwnd === s.hwnd && performance.now() - s.t < 2500 && s.marks.length && (await this.places(s)) !== was) continue;
@@ -169,14 +171,17 @@ class Hands {
   // `at`: a place as the AI gives it, or `e`: a thing. null: it cannot be seen. `tie`: what now() needs to find it again when it moves.
   async beside(v, at, e = null) {
     if (at && at.box) return { x: v.ox + at.box[0] * v.k, y: v.oy + at.box[1] * v.k, w: at.box[2] * v.k, h: at.box[3] * v.k }; if (!e && at) e = this.thing(v, at) || (at.name && v.els !== this.els ? this.thing({ ...v, els: this.els }, at) : null);
-    const p = at && Number.isFinite(at.x) ? this.toScreen(v, at) : null; if (!e) return p && { x: p.x, y: p.y, w: 0, h: 0 }; const tie = { e, gen: this.genOf.get(e) || v.gen, hwnd: e.tb ? 0 : v.hwnd, off: p && [p.x - e.x, p.y - e.y] }, b = await Promise.race([this.now(tie), sleep(160)]); return b === null ? null : { ...(b || { x: e.x, y: e.y, w: e.w, h: e.h, ...(p ? { px: p.x, py: p.y } : {}) }), tie };  /* a program that does not answer in time does not hold the words up: until it does, the place in the list has to do */
+    const p = at && Number.isFinite(at.x) ? this.toScreen(v, at) : null; if (!e && p) e = v.els.filter((d) => d.r === 'document' && p.x >= d.x && p.y >= d.y && p.x <= d.x + d.w && p.y <= d.y + d.h).sort((a, b) => a.w * a.h - b.w * b.h)[0]; /* in the middle of a page: it goes along with that */ if (!e) return p && { x: p.x, y: p.y, w: 0, h: 0 }; if (!e.i) return e.w > 0 && e.h > 0 ? { x: e.x, y: e.y, w: e.w, h: e.h } : null;  /* only known from asking about one point: nobody can say later where it is */
+    const tie = { e, hold: ++this.holds, gen: this.genOf.get(e) || v.gen, hwnd: e.tb ? 0 : this.homeOf.get(e) || v.hwnd, off: p && [p.x - e.x, p.y - e.y] }, b = await Promise.race([this.now(tie), sleep(160)]); return b === null ? null : { ...(b || { x: e.x, y: e.y, w: e.w, h: e.h, ...(p ? { px: p.x, py: p.y } : {}) }), tie };  /* a program that does not answer in time does not hold the words up: until it does, the place in the list has to do */
   }
   // Where it is now. null: it is gone, scrolled away, or another window lies over it. undefined: no answer in time, so nobody can say.
   async now(o, twice) {
-    const w = o.gen ? await this.link.request({ op: 'where', i: o.e.i, gen: o.gen, ...(o.hwnd ? { win: o.hwnd } : {}) }, 600).catch(() => undefined) : null; if (w === undefined) return w;
-    if (!w || !w.ok) { /* drawn again by the page, or too many lists ago: the one of the same name in the newest list */ if (twice || (o.hwnd && this.elsOf !== o.hwnd)) return null; const far = (x) => Math.hypot(x.x - o.e.x, x.y - o.e.y), s = this.els.filter((x) => x !== o.e && x.n === o.e.n && x.r === o.e.r && this.genOf.get(x) && (o.e.n || far(x) < 6)); if (!s.length) return null; o.e = s.reduce((a, x) => (far(x) < far(a) ? x : a)); o.gen = this.genOf.get(o.e); return this.now(o, true); }
+    const w = o.gen ? await this.link.request({ op: 'where', i: o.e.i, gen: o.gen, hold: o.hold, ...(o.hwnd ? { win: o.hwnd } : {}) }, 600).catch(() => undefined) : null; if (w === undefined) return w;
+    if (!w || !w.ok) { /* drawn again by the page: the one of the same name in the newest list */ if (twice || (o.hwnd && this.elsOf !== o.hwnd)) return null; const far = (x) => Math.hypot(x.x - o.e.x, x.y - o.e.y), s = this.els.filter((x) => x !== o.e && x.n === o.e.n && x.r === o.e.r && this.genOf.get(x) && (o.e.n || far(x) < 6)); if (!s.length) return null; o.e = s.reduce((a, x) => (far(x) < far(a) ? x : a)); o.gen = this.genOf.get(o.e); o.hold = ++this.holds; return this.now(o, true); }
     return w.over || !this.seen(w, o.e) ? null : { x: w.x, y: w.y, w: w.w, h: w.h, ...(o.off ? { px: w.x + o.off[0], py: w.y + o.off[1] } : {}) };
   }
+  // The box that has the keyboard at this moment.
+  async lit() { const u = await Promise.race([this.scan(), sleep(800)]); return ((u && u.ok && u.els) || this.els).find((x) => x.f) || null; }
   // What lies around it, so that the words do not cover more than they have to.
   around(b, els) { return els.filter((x) => x.r !== 'document' && x.w > 0 && x.h > 0 && !(x.x <= b.x + 2 && x.y <= b.y + 2 && x.x + x.w >= b.x + b.w - 2 && x.y + x.h >= b.y + b.h - 2)).map((x) => [x.x, x.y, x.w, x.h]); }
   missing(at) { return Object.assign(new Error(at.name ? `nothing on the screen is clearly called "${at.name}"; use its number from the list, or x,y` : 'there is no thing number ' + at.el), { known: true }); }

@@ -120,7 +120,9 @@ struct Names {
     } else for (size_t i = 0; i < bar.size(); i++) { Elem o = bar[i]; o.id = (int)last.size() + 1; last.push_back(o); kept.push_back((AXUIElementRef)CFRetain(barKept[i])); }
   }
   // Where a thing from a list is now: it may have moved since the list was made.
-  bool where(int g, int id, RECT& r) { AXUIElementRef e = nullptr; if (!g || g == gen) { if (id >= 1 && id <= (int)kept.size()) e = kept[id - 1]; } else for (auto& o : olds) if (o.gen == g && id >= 1 && id <= (int)o.kept.size()) e = o.kept[id - 1]; RECT n; if (!e || !axRect(e, n) || n.right - n.left < 2 || n.bottom - n.top < 2) return false; r = n; return true; }
+  // `hold`: a number under which this thing is remembered, however many lists come after. Words that lie beside it follow it for as long as they are shown.
+  std::map<int, AXUIElementRef> held;
+  bool where(int g, int id, RECT& r, int hold = 0) { AXUIElementRef e = nullptr; if (auto h = held.find(hold); hold && h != held.end()) e = h->second; else if (!g || g == gen) { if (id >= 1 && id <= (int)kept.size()) e = kept[id - 1]; } else for (auto& o : olds) if (o.gen == g && id >= 1 && id <= (int)o.kept.size()) e = o.kept[id - 1]; if (e && hold && !held.count(hold)) { held[hold] = (AXUIElementRef)CFRetain(e); if (held.size() > 24) { auto o = held.begin(); if (o->first == hold) ++o; CFRelease(o->second); held.erase(o); } } RECT n; if (!e || !axRect(e, n) || n.right - n.left < 2 || n.bottom - n.top < 2) return false; r = n; return true; }
 };
 
 // --- where the keyboard is

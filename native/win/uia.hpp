@@ -90,7 +90,9 @@ struct Uia {
   const Elem* byId(int id) const { return id >= 1 && id <= (int)last.size() ? &last[id - 1] : nullptr; }
 
   // Current position of a remembered element: it may have scrolled since the list was made.
-  bool where(int g, int id, RECT& r) { IUIAutomationElement* e = nullptr; if (!g || g == gen) { if (id >= 1 && id <= (int)kept.size()) e = kept[id - 1]; } else for (auto& o : olds) if (o.gen == g && id >= 1 && id <= (int)o.kept.size()) e = o.kept[id - 1]; if (!e) return false; RECT n{}; if (FAILED(e->get_CurrentBoundingRectangle(&n))) return false; if (n.right - n.left < 2 || n.bottom - n.top < 2) return false; r = n; return true; }
+  // `hold`: a number under which this thing is remembered, however many lists come after. Words that lie beside it follow it for as long as they are shown.
+  std::map<int, IUIAutomationElement*> held;
+  bool where(int g, int id, RECT& r, int hold = 0) { IUIAutomationElement* e = nullptr; if (auto h = held.find(hold); hold && h != held.end()) e = h->second; else if (!g || g == gen) { if (id >= 1 && id <= (int)kept.size()) e = kept[id - 1]; } else for (auto& o : olds) if (o.gen == g && id >= 1 && id <= (int)o.kept.size()) e = o.kept[id - 1]; if (!e) return false; if (hold && !held.count(hold)) { e->AddRef(); held[hold] = e; if (held.size() > 24) { auto o = held.begin(); if (o->first == hold) ++o; o->second->Release(); held.erase(o); } } RECT n{}; if (FAILED(e->get_CurrentBoundingRectangle(&n))) return false; if (n.right - n.left < 2 || n.bottom - n.top < 2) return false; r = n; return true; }
 
   // Text the person has selected, or the text of the focused field. Skips password fields.
   std::string selection(bool whole) {
