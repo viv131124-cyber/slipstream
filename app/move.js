@@ -25,6 +25,10 @@ async function move({ here, to, olds, trash, kept, run = sh, closing = close }) 
 
 // The small window, here and for an update.
 const SHOWN = 'slip://app/move.html', small = (o) => ({ width: 460, height: 420, useContentSize: true, show: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, title: 'Slipstream', backgroundColor: '#0b0e24', acceptFirstMouse: true, ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 } } : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0b0e24', symbolColor: '#9ba1c9', height: 38 } }), ...o });
+// It is as tall as what it says: the page tells how much room it needs. It grows out of its middle and never shrinks, so that nothing jumps; on a very low screen it stays inside, and the list in it can be scrolled.
+function fit(w, need, area = (b) => require('electron').screen.getDisplayMatching(b).workArea) { if (!w || w.isDestroyed() || !Number.isFinite(need)) return; const b = w.getContentBounds(), a = area(b), h = Math.min(Math.max(b.height, Math.ceil(need)), a.height - 24); if (h === b.height) return; w.setContentBounds({ ...b, height: h, y: Math.max(a.y + 12, Math.min(Math.round(b.y - (h - b.height) / 2), a.y + a.height - 12 - h)) }); }
+// Resolves when there is something in the window to see, and the window is as tall as it has to be.
+const drawn = (w, most = 1500) => Promise.all([new Promise((ok) => w.once('ready-to-show', ok)), new Promise((ok) => { w.drawn = ok; setTimeout(ok, most); })]);
 const word = (w, argv = process.argv) => { const a = argv.find((x) => x.startsWith(w + '=')); return a ? a.slice(w.length + 1) : ''; }, over = (argv) => { const p = word('--update-over', argv); return p && path.isAbsolute(p) && /\.app$/.test(p) ? path.resolve(p) : ''; };  /* the copy that an update takes the place of */
 
 const dirs = () => (process.env.SLIP_APPS ? [process.env.SLIP_APPS] : ['/Applications', path.join(os.homedir(), 'Applications')]), DATA = path.join(os.tmpdir(), 'Slipstream-move');  /* a place of its own: an older one may be running on the real settings. SLIP_APPS: another folder, for tests */
@@ -34,7 +38,7 @@ class Mover {
   constructor(o) { Object.assign(this, { most: 45000, over: over() }, o); this.here = bundleOf(process.execPath); this.s = null; this.win = null; }
   async open({ BrowserWindow, web, lock }) {
     const o = this.over, at = (word('--at').match(/^(-?\d+),(-?\d+),(\d{3,4})$/) || []).map(Number); this.s = o ? { at: 'busy', does: 'update', version: this.app.getVersion(), was: await versionOf(o), olds: [o], to: o } : { at: 'ask', ...(await offer(this.app.getVersion(), dirs())) }; this.log('from the disk:', this.s.does, this.s.was, this.s.to);
-    const w = this.win = new BrowserWindow(small({ webPreferences: web, ...(o ? { alwaysOnTop: true, ...(at.length ? { x: at[1], y: at[2], height: at[3] } : { height: 450 }) } : {}) })); lock(w); w.on('closed', () => this.leave()); w.once('ready-to-show', () => { if (!o) return this.front(); w.showInactive(); this.update().catch((e) => { this.log('update:', e.stack || e.message); this.quit(); }); }); this.app.on('activate', () => this.front()); return w.loadURL(SHOWN);
+    const w = this.win = new BrowserWindow(small({ webPreferences: web, ...(o ? { alwaysOnTop: true, ...(at.length ? { x: at[1], y: at[2], height: at[3] } : { height: 450 }) } : {}) })); lock(w); w.on('closed', () => this.leave()); drawn(w).then(() => { if (w.isDestroyed()) return; if (!o) return this.front(); w.showInactive(); this.update().catch((e) => { this.log('update:', e.stack || e.message); this.quit(); }); }); this.app.on('activate', () => this.front()); return w.loadURL(SHOWN);
   }
   front() { const w = this.win; if (!w || w.isDestroyed()) return; w.show(); w.moveTop(); this.app.focus({ steal: true }); w.focus(); }
   tell(s) { Object.assign(this.s, s); if (this.win && !this.win.isDestroyed()) this.win.webContents.send('ov', 'state', this.s); return this.s; }
@@ -42,8 +46,8 @@ class Mover {
   quit() { if (this.gone) return; this.gone = true; fs.rmSync(DATA, { recursive: true, force: true }); this.app.exit(0); }
   // The new one is started by macOS, like with a double click. What this one was started with goes along.
   async start(p, more = []) { const args = [...process.argv.slice(1).filter((a) => a.startsWith('--') && !/^--(?:update-over|at)=/.test(a)), ...more], env = Object.entries(process.env).filter(([k]) => /^SLIP_/.test(k) && k !== 'SLIP_APPS').flatMap(([k, v]) => ['--env', `${k}=${v}`]); const r = await sh('/usr/bin/open', [...(this.over ? ['-g'] : []), '-n', '-a', p, ...env, ...(args.length ? ['--args', ...args] : [])], 20000); if (!r.ok) this.log('could not open it:', r.err); return r.ok; }
-  async ask(t) {
-    const s = this.s; if (t === 'state') return s; if (t === 'log') return this.lines.join('\n'); if (t === 'no') return void setTimeout(() => this.leave(), 20); if (t === 'show') { await this.shell.openPath(/^\/Volumes\//.test(this.here) ? path.dirname(this.here) : path.dirname(s.to)); return true; } if (t !== 'go' || s.at === 'busy') return s;
+  async ask(t, d) {
+    const s = this.s; if (t === 'state') return s; if (t === 'tall') { fit(this.win, d); if (this.win && this.win.drawn) this.win.drawn(); return; } if (t === 'log') return this.lines.join('\n'); if (t === 'no') return void setTimeout(() => this.leave(), 20); if (t === 'show') { await this.shell.openPath(/^\/Volumes\//.test(this.here) ? path.dirname(this.here) : path.dirname(s.to)); return true; } if (t !== 'go' || s.at === 'busy') return s;
     this.tell({ at: 'busy' }); if (s.does !== 'open') { const t0 = Date.now(), r = await move({ here: this.here, to: s.to, olds: s.olds, trash: (p) => this.shell.trashItem(p) }); this.log(r.ok ? `moved in ${Date.now() - t0} ms` : `not moved: ${r.err}`); if (!r.ok) return this.tell({ at: 'failed', why: r.why, closed: r.closed }); }
     fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(WAIT, ''); if (!(await this.start(s.does === 'open' ? s.best : s.to))) return this.tell({ at: 'failed', why: 'start' });
     for (const end = Date.now() + this.most; fs.existsSync(WAIT) && !this.gone; await sleep(50)) if (s.at === 'busy' && Date.now() > end) this.tell({ at: 'failed', why: 'start' });  /* it may still come */
@@ -60,4 +64,4 @@ class Mover {
   async idOf(a) { const r = await sh('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', path.join(a, 'Contents/Info.plist')], 5000); return r.ok ? r.out.trim() : ''; }
   moving(o) { return move(o); }
 }
-module.exports = { needed, over, offer, close, move, Mover, DATA, arrived, bundleOf, canWrite, sh, small, SHOWN };
+module.exports = { needed, over, offer, close, move, Mover, DATA, arrived, bundleOf, canWrite, sh, small, fit, drawn, SHOWN };

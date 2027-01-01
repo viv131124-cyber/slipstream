@@ -1,6 +1,6 @@
 // New versions. A few seconds after the start, and every few hours while Slipstream runs, it looks whether there is one. If there is, a small window asks: Install or Cancel. After Cancel it asks again at the next start.
 // What there is stands in update.json, next to the files of a release, and that letter is signed with our key (native/sign.js). Only what it names, when it is newer than this version and has arrived byte for byte, is ever opened.
-const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto'), { spawn } = require('child_process'); const { newer, ID } = require('./older'), { bundleOf, canWrite, sh, small, SHOWN } = require('./move');
+const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto'), { spawn } = require('child_process'); const { newer, ID } = require('./older'), { bundleOf, canWrite, sh, small, fit, drawn, SHOWN } = require('./move');
 const HOME = 'https://github.com/viv131124-cyber/slipstream/releases', MB = 1 << 20, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- the letter. Anything about it that is not as it should be: it does not count.
@@ -49,7 +49,7 @@ async function tidy(dir, version, { run = sh, tries = 12, pause = 2500, log = ()
 
 class Updater {
   // version: this one; os: win or mac; busy: a session is on; able: may this copy be changed (says why not); put: puts it in; window: makes the small window; ready: the person has read the notice; told: something has changed
-  constructor(o) { Object.assign(this, { first: 4000, every: 4 * 3600000, soon: [60000, 300000, 900000], base: HOME, log() {}, told() {}, ready: () => true, busy: () => false, able: async () => '', opt: {} }, o); this.s = { at: 'idle', does: 'update', version: '', was: this.version, news: [] }; this.tries = 0; this.win = null; }
+  constructor(o) { Object.assign(this, { first: 4000, patience: 1500, every: 4 * 3600000, soon: [60000, 300000, 900000], base: HOME, log() {}, told() {}, ready: () => true, busy: () => false, able: async () => '', opt: {} }, o); this.s = { at: 'idle', does: 'update', version: '', was: this.version, news: [] }; this.tries = 0; this.win = null; }
   set(s) { Object.assign(this.s, s); const w = this.win, b = JSON.stringify(this.brief()); if (w && !w.isDestroyed()) w.webContents.send('ov', 'state', this.s); if (b !== this.last) { this.last = b; this.told(); } return this.s; }
   start() { const w = readNote(this.dir); if (w) { this.log('update: it did not work:', w); this.missed = w; } tidy(this.dir, this.version, { log: this.log }).catch(() => {}); this.t = setTimeout(() => this.round(), this.first); return this; }
   end() { clearTimeout(this.t); if (this.stop) this.stop.abort(); if (this.win && !this.win.isDestroyed()) this.win.destroy(); }
@@ -69,7 +69,7 @@ class Updater {
   about() { const f = this.m.files[this.os]; return { version: this.m.version, news: this.m.news, size: f.size, got: 0, room: Math.ceil((f.size + f.room) / MB / 50) * 50 }; }
 
   // --- the small window. It comes without taking the keyboard, never in the middle of a session, and goes out of the way when one begins.
-  async up() { if (this.busy() || !this.ready()) { this.want = true; return; } this.want = false; const show = (w) => { if (this.busy()) this.want = true; else if (!w.isDestroyed() && !this.hidden) w.showInactive(); }; if (this.win && !this.win.isDestroyed()) return show(this.win); const w = this.win = this.window(this.s.news.length); w.on('closed', () => { if (this.win !== w) return; this.win = null; this.cancel(); }); w.once('ready-to-show', () => show(w)); await w.loadURL(SHOWN).catch(() => {}); }
+  async up() { if (this.busy() || !this.ready()) { this.want = true; return; } this.want = false; const show = (w) => { if (this.busy()) this.want = true; else if (!w.isDestroyed() && !this.hidden) w.showInactive(); }; if (this.win && !this.win.isDestroyed()) return show(this.win); const w = this.win = this.window(); w.on('closed', () => { if (this.win !== w) return; this.win = null; this.cancel(); }); drawn(w, this.patience).then(() => show(w)); await w.loadURL(SHOWN).catch(() => {}); }
   hold() { if (this.win && !this.win.isDestroyed()) { this.win.hide(); this.want = true; } }
   released() { if (this.want) { clearTimeout(this.wt); this.wt = setTimeout(() => this.want && this.up(), 1200); } }
   cancel() { this.no = true; if (this.s.at === 'get' && this.stop) this.stop.abort(); if (/^(?:get|failed)$/.test(this.s.at)) this.set({ at: 'ask', got: 0 }); const w = this.win; this.win = null; this.want = false; if (w && !w.isDestroyed()) w.close(); }
@@ -82,7 +82,7 @@ class Updater {
     while (this.busy()) await sleep(300); if (stop.signal.aborted) return; this.set({ at: 'put', got: f.size }); await sleep(500); const why = await this.put(to, m); this.fail(why || 'start');
   }
   // What the small window wants.
-  async ask(t) { if (t === 'state') return this.s; if (t === 'no') return void setTimeout(() => this.cancel(), 20); if (t === 'show') { this.shell.openExternal(HOME + '/latest'); return true; } if (t === 'go') this.go().catch((e) => { this.log('update:', e.stack || e.message); this.fail('start'); }); return this.s; }
+  async ask(t, d) { if (t === 'state') return this.s; if (t === 'tall') { fit(this.win, d); if (this.win && this.win.drawn) this.win.drawn(); return; } if (t === 'no') return void setTimeout(() => this.cancel(), 20); if (t === 'show') { this.shell.openExternal(HOME + '/latest'); return true; } if (t === 'go') this.go().catch((e) => { this.log('update:', e.stack || e.message); this.fail('start'); }); return this.s; }
   // What the home window wants: to look now, or to install what is there.
   async now() { if (this.working()) { this.up(); return this.s; } if (this.m && /^(?:ask|failed)$/.test(this.s.at)) { this.no = false; this.up(); this.go().catch((e) => { this.log('update:', e.stack || e.message); this.fail('start'); }); return this.s; } return this.round(true); }
   brief() { const s = this.s; return { at: s.at, version: s.version, done: s.size ? Math.floor((s.got / s.size) * 100) : 0 }; }
@@ -94,7 +94,7 @@ async function make({ app, BrowserWindow, web, lock, shell, session, helper, log
   const exe = process.execPath, me = MAC ? bundleOf(exe) : path.dirname(exe); let all = false; if (WIN && !own) { if (!fs.existsSync(path.join(me, 'Uninstall Slipstream.exe'))) return null; try { const flat = (p) => path.win32.normalize(String(p || '')).replace(/[\\/]+$/, '').toLowerCase(), r = await sh(helper, ['--older'], 20000); all = JSON.parse(r.out).copies.some((c) => c.all && c.id === ID && flat(c.dir) === flat(me)); } catch (e) { log('update:', e.message); } }
   const dir = process.env.SLIP_DATA ? path.join(process.env.SLIP_DATA, 'updater') : WIN ? path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'slipstream-updater') : path.join(os.homedir(), 'Library/Caches/site.sideways.slipstream.updater'), ses = session.fromPartition('updates', { cache: false });  /* nothing about these requests is kept, and none of our other settings go along */
   const u = new Updater({ version: app.getVersion(), os: WIN ? 'win' : 'mac', base: test || HOME, dir, place: path.dirname(me), log, shell, cert: fs.readFileSync(own && process.env.SLIP_UPDATE_KEY ? process.env.SLIP_UPDATE_KEY : path.join(__dirname, 'release.crt')), fetch: (url, x) => ses.fetch(url, { ...x, headers: { ...(x && x.headers), 'User-Agent': 'Slipstream', 'Accept-Language': 'en' } }),
-    window: (news) => { const w = new BrowserWindow(small({ title: 'A new update is here', height: 450 + (news ? 27 * news - 16 : 0), alwaysOnTop: true, skipTaskbar: false, webPreferences: { ...web, offscreen: !!o.hidden } })); lock(w); return w; }, able: async () => (MAC && !own && !canWrite(path.dirname(me)) ? 'admin' : ''),
+    window: () => { const w = new BrowserWindow(small({ title: 'A new update is here', height: 450, alwaysOnTop: true, skipTaskbar: false, webPreferences: { ...web, offscreen: !!o.hidden } })); lock(w); return w; }, able: async () => (MAC && !own && !canWrite(path.dirname(me)) ? 'admin' : ''),
     put: (file) => { if (own) { log('update: would open', file); return sleep(600000); } if (WIN) return putWin(file, { all, log }); const w = u.win && !u.win.isDestroyed() ? u.win.getContentBounds() : null; return putMac(file, { dir, me, log, at: w && `${w.x},${w.y},${w.height}`, words: process.argv.slice(1).filter((a) => a.startsWith('--') && !/^--(?:quiet$|updated$|at=|update-)/.test(a)) }); }, ...o }); u.s.all = all; return u;
 }
 module.exports = { HOME, open, download, tidy, putWin, putMac, readNote, Updater, make };
