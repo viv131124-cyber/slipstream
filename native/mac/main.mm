@@ -16,6 +16,8 @@ static std::mutex g_sigM; static Sig g_sigNow, g_sigBefore; static double g_befo
 // A browser can still say for a tenth of a second after a click that the keyboard is in the box it has just left. So for a moment after a click of ours a "yes" is asked for again, unless the click itself went into a text box for certain.
 static double g_pressT = -1e9;
 static bool stillInText() { for (;;) { if (!Focus::inText()) return false; const double left = g_pressT + 250 - nowMs(); if (left <= 0 || stopped()) return true; waitMs(std::min(left, 25.0)); } }
+// "Select all", "delete": the second key is for everything. On a busy Mac that may not be selected yet, or the spelling checker has put the cursor back where it was. So it is looked at first, and done here when it is not so.
+static void allOfIt() { if (!g_all || g_all != g_sent || g_allT <= g_lastHit) return; El f = Focus::now(); if (!f || !Focus::inPages(bundleOf(pidOf(f.p))) || axStr(f.p, kAXRoleAttribute) != "AXTextArea") return; Focus::through(); CFRange a; Focus::everything(f.p, a); }
 static void beforeAct() { std::lock_guard<std::mutex> l(g_sigM); g_sigBefore = g_sigNow; g_beforeT = nowMs(); }
 
 // Which window is in front: known at once, long before the list of what is in it.
@@ -127,7 +129,7 @@ static void actRun(Json& j) {
   else if (op == "type") { if (j.has("ready")) Focus::ready(j["ready"].num(0)); if (j["fresh"].yes()) newPage(); if (Focus::password()) err = "password"; else { El f = Focus::now(); const std::string r = f ? axStr(f.p, kAXRoleAttribute) : ""; const pid_t to = f ? pidOf(f.p) : activePid(); const std::string who = bundleOf(to); const double cps = j["cps"].num(0), gap = j.has("gap") ? j["gap"].num(0) : cps > 0 ? 1000 / cps : 0; w.k("box").v(r).k("top").v(who).k("fast").v(!r.empty()); const bool whole = gap <= 0 && j["how"].str() != "keys" && Focus::inPages(who) && Focus::insert(f.p, j["text"].str()); w.k("whole").v(whole); if (Focus::inPages(who)) w.k("how").v(Focus::how); if (!whole && Focus::inPages(who) && f && !Focus::takesText(f.p)) err = "the keyboard is not in a text box";  /* a welcome page or a question is in front */ else if (!whole) err = typeIn(j["text"].str(), gap, gap > 0 ? 1 : 20); g_all = 0; const Win n = frontWindow(); if (n.id && n.pid != g_us) w.k("win").v((long long)n.id); } }
   else if (op == "typed") { std::string s; if (Focus::before(std::max(1, std::min(4000, j["n"].i(100))), s)) w.k("text").v(s); else err = "it cannot be read"; }
   else if (op == "keys" && j["inText"].yes() && !stillInText()) err = "the keyboard is not in a text box";
-  else if (op == "keys") { err = pressKeys(j["combo"].str(), j["repeat"].i(1)); if (err.empty() && isAll(j["combo"].str())) { g_all = (int64_t)g_sent; g_allT = nowMs(); } }
+  else if (op == "keys") { if (!isAll(j["combo"].str())) allOfIt(); err = pressKeys(j["combo"].str(), j["repeat"].i(1)); if (err.empty() && isAll(j["combo"].str())) { g_all = (int64_t)g_sent; g_allT = nowMs(); } }
   else if (op == "hold") { Held h(j["combo"].str()); if (!h.ok) err = "unknown key: " + h.bad; else if (!waitOrCancel(std::min(30000.0, ms))) err = "cancelled"; }
   else if (op == "launch") err = launchApp(j["app"].str());
   else if (op == "files") err = searchFiles(j["text"].str());
