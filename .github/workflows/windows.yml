@@ -36,7 +36,7 @@ jobs:
           $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
           $there = (Invoke-RestMethod -Headers $h "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" | ForEach-Object { $_ } | Where-Object name -eq 'Test build' | Select-Object -First 1).assets
           $what = '${{ matrix.what }}'; $get = [ordered]@{ 'Slipstream-Setup.exe' = ($what -eq 'look' ? 'Slipstream-Look.exe' : 'Slipstream-Setup.exe') }
-          if ($what.StartsWith('selfupdate')) { $get['before.exe'] = 'Slipstream-Before.exe'; $get['update.json'] = 'update.json' }  # the same program with a lower number, and what the release page says about the new one
+          if ($what.StartsWith('selfupdate')) { $get['before.exe'] = ($what.StartsWith('selfupdate100') ? 'Slipstream-Old-100.exe' : 'Slipstream-Before.exe'); $get['update.json'] = 'update.json' }  # the same program with a lower number, and what the release page says about the new one
           if ($what.StartsWith('update')) { $old = $what.Split('-')[1]; $get['older.exe'] = ($old -eq 'Same' ? 'Slipstream-Setup.exe' : "Slipstream-Old-$old.exe") }  # only there while an update is being tested
           foreach ($to in $get.Keys) {
             $asset = $there | Where-Object name -eq $get[$to]
@@ -76,7 +76,7 @@ jobs:
         shell: pwsh
         run: |
           $p = '${{ matrix.what }}'.Split('-'); node test/win/update.js setup/older.exe setup/Slipstream-Setup.exe $p[2] $p[3] "$($p[4])"
-      - name: It gets a new version by itself  # selfupdate-<it is for: me or all>[-held]
+      - name: It gets a new version by itself  # selfupdate-<it is for: me or all>[-held], selfupdate100-... starts from version 1.0.0
         if: startsWith(matrix.what, 'selfupdate')
         shell: pwsh
         run: |
