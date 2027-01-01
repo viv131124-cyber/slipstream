@@ -55,6 +55,14 @@ inline std::vector<Win> listWindows() { std::vector<Win> v; EnumWindows([](HWND 
 // The taskbar, or a window that is there but not shown. Windows hands the keyboard to one of these when another window lets go of it; nobody works in them.
 inline bool isNobody(HWND h) { wchar_t c[64] = L""; GetClassNameW(h, c, 64); if (!wcscmp(c, L"Shell_TrayWnd") || !wcscmp(c, L"Shell_SecondaryTrayWnd")) return true; int cl = 0; return SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cl, sizeof cl)) && cl; }
 inline std::atomic<HWND> g_lastFront{nullptr};  // the last window that was really in front: the person was working there before our own bar took the keyboard
+// Our mark and our small window lie on top of everything. But a window that another program opens in the very moment in which one of ours goes on top can land above all of these, the taskbar included, although it is none of them, and stays there: Windows itself does not notice. So this is looked at whenever another window comes to the front, and put right.
+// Left alone is what Windows has taken down on purpose: while a game or a film fills the screen.
+inline std::atomic<HWND> g_high[4];
+inline int keepOnTop() {
+  bool any = false; for (auto& w : g_high) any = any || w.load(); if (!any) return 0; struct S { bool low; std::vector<HWND> v; } s{false, {}};
+  EnumWindows([](HWND h, LPARAM p) -> BOOL { S* s = (S*)p; if (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) { if (s->low) for (auto& w : g_high) if (w.load() == h) s->v.push_back(h); return TRUE; } if (s->low || !IsWindowVisible(h) || IsIconic(h)) return TRUE; RECT r; int away = 0; if (GetWindowRect(h, &r) && r.right - r.left > 1 && r.bottom - r.top > 1 && (FAILED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &away, sizeof away)) || !away)) s->low = true; return TRUE; }, (LPARAM)&s);
+  for (HWND h : s.v) SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS); return (int)s.v.size();
+}
 inline void noteFront(HWND h) { if (h && !isOwn(h) && IsWindowVisible(h) && !isNobody(h) && isAppWindow(GetAncestor(h, GA_ROOT))) g_lastFront = GetAncestor(h, GA_ROOT); }
 // The window the person is working in, looking through our own overlay.
 inline HWND frontWindow() {

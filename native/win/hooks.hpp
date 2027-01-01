@@ -7,7 +7,7 @@
 inline std::mutex g_boxM; inline std::vector<RECT> g_boxes;  // the parts of our own drawing that can be pressed
 inline bool overUs(POINT p) { std::lock_guard<std::mutex> l(g_boxM); for (auto& b : g_boxes) if (PtInRect(&b, p)) return true; return false; }
 
-inline void noteFront(HWND h);
+inline void noteFront(HWND h); inline int keepOnTop();
 
 struct Hooks {
   std::thread th; DWORD tid = 0; HHOOK m = nullptr, k = nullptr; static inline POINT last{-1, -1}; static inline double moved = 0, movedT = 0, lastEsc = 0; static inline bool tabDown = false, escDown = false;
@@ -45,7 +45,7 @@ struct Hooks {
     }
     return CallNextHookEx(nullptr, c, w, l);
   }
-  static void CALLBACK front(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD) { noteFront(h); }
+  static void CALLBACK front(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD) { noteFront(h); keepOnTop(); }
   void start() {
     th = std::thread([this] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); tid = GetCurrentThreadId(); m = SetWindowsHookExW(WH_MOUSE_LL, mouse, GetModuleHandleW(nullptr), 0); k = SetWindowsHookExW(WH_KEYBOARD_LL, key, GetModuleHandleW(nullptr), 0); HWINEVENTHOOK fh = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, front, 0, 0, WINEVENT_OUTOFCONTEXT);
       if (!m || !k) g_out.json(W().k("ev").v("warn").k("what").v("input watching is not available").done()); MSG x; while (GetMessageW(&x, nullptr, 0, 0) > 0) { TranslateMessage(&x); DispatchMessageW(&x); } if (fh) UnhookWinEvent(fh); if (m) UnhookWindowsHookEx(m); if (k) UnhookWindowsHookEx(k); });
