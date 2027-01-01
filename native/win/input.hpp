@@ -63,17 +63,19 @@ struct Point {
 };
 // Spaces, capitals and curly quotes do not count: programs change these by themselves.
 inline std::wstring bare(const std::wstring& s) { std::wstring o; for (wchar_t c : s) { if (c <= 32 || c == 0xA0 || c == 0x200B || c == 0xFEFF || c == 0xFFFC) continue; o += c == 0x2018 || c == 0x2019 ? L'\'' : c == 0x201C || c == 0x201D ? L'"' : c; } if (!o.empty()) CharLowerBuffW(o.data(), (DWORD)o.size()); return o; }
-inline void landed(double most = 7000) {
-  Due d; { std::lock_guard<std::mutex> l(g_dueM); d = g_due; g_due = Due{}; } if (!d.h || nowMs() - d.t > 5000) return; const bool was = stopped(); const double t = nowMs(); double alive = t; auto go = [&] { const double n = nowMs(); return n - t < most && n - alive < 3000 && (was || !stopped()); };
+inline std::string g_sign;  /* what ended the last wait for typed letters, for the log */
+inline void landed(double most = 20000) {
+  Due d; { std::lock_guard<std::mutex> l(g_dueM); d = g_due; g_due = Due{}; } if (!d.h || nowMs() - d.t > 5000) return; const bool was = stopped(); const double t = nowMs(); double alive = t; auto go = [&] { const double n = nowMs(); return n - t < most && n - alive < 3000 && (was || !stopped()); }; auto end = [&](const char* why) { char b[64]; snprintf(b, sizeof b, "%s after %.0f ms", why, nowMs() - t); g_sign = b; };
   double took = 0; auto ask = [&] { DWORD_PTR r; SetLastError(0); const double a = nowMs(); const bool y = SendMessageTimeoutW(d.h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 40, &r); took = nowMs() - a; if (y) { alive = nowMs(); return 1; } return GetLastError() == ERROR_TIMEOUT ? 0 : -1; };
   static std::set<std::wstring> never; wchar_t c[96] = L""; GetClassNameW(d.h, c, 96); const HWND r = GetAncestor(d.h, GA_ROOT); const Point box(never.count(c) ? nullptr : d.h), frame(r != d.h && !never.count(std::wstring(c) + L"^") ? r : nullptr);  /* the box may paint itself in the middle of it, the window around it does not */
-  for (int i = 0; i < d.n && go();) { const int k = ask(); if (k < 0) return; if (k) i++; else waitMs(2); }
-  for (double calm = nowMs(); (box.waits() || frame.waits()) && go(); waitMs(0.5)) { const int k = ask(); if (k < 0) return; if (!k || took > 1) calm = nowMs(); else if (nowMs() - calm > 600) { if (box.waits()) never.insert(c); if (frame.waits()) never.insert(std::wstring(c) + L"^"); break; } }  /* it has nothing to do and still does not paint: this kind never does */
-  const std::wstring all = bare(d.end), last = all.size() > 12 ? all.substr(all.size() - 12) : all, &want = all.find(last) + last.size() == all.size() ? last : all; if (want.empty() || !g_reads) return; std::string s; std::wstring old; double still = nowMs();
+  for (int i = 0; i < d.n && go();) { const int k = ask(); if (k < 0) return end("gone"); if (k) i++; else waitMs(2); }
+  for (double calm = nowMs(); (box.waits() || frame.waits()) && go(); waitMs(0.5)) { const int k = ask(); if (k < 0) return end("gone"); if (!k || took > 1) calm = nowMs(); else if (nowMs() - calm > 600) { if (box.waits()) never.insert(c); if (frame.waits()) never.insert(std::wstring(c) + L"^"); break; } }  /* it has nothing to do and still does not paint: this kind never does */
+  const std::wstring all = bare(d.end), last = all.size() > 12 ? all.substr(all.size() - 12) : all, &want = all.find(last) + last.size() == all.size() ? last : all; if (want.empty() || !g_reads) return end(go() ? "painted" : "time was up"); std::string s; std::wstring old; double still = nowMs(), slow = 0; int deaf = 0;
   while (go()) {
-    const double a = nowMs(); if (g_reads((int)want.size() * 2 + 24, s)) { const std::wstring n = bare(u16(s)); if (n.find(want) != std::wstring::npos) return; if (n != old) { old = n; still = alive = nowMs(); } } else if (nowMs() - a < 400) return;  /* it cannot be read; after a longer time it only had no time to answer */
-    const int k = ask(); if (k < 0) return; if (!k || took > 4) still = nowMs(); if (nowMs() - still > 300) return;  /* it has nothing to do, and the text stays as it is: the program has made something else of it */ waitMs(3);
+    const double a = nowMs(); const bool y = g_reads((int)want.size() * 2 + 24, s); const double b = nowMs() - a; if (y) { deaf = 0; const std::wstring n = bare(u16(s)); if (n.find(want) != std::wstring::npos) return end("read back"); if (n != old) { old = n; still = alive = nowMs(); slow = 0; } } else if (b < 400 && ++deaf > 2) return end("cannot be read,");  /* after a longer time it only had no time to answer */
+    const int k = ask(); if (k < 0) return end("gone"); slow = std::max(slow, std::max(b, took)); if (!k) still = nowMs(); if (nowMs() - still > 300 + 12 * slow) return end("stands still");  /* the text stays as it is: the program has made something else of it. The slower it answers, the longer that has to last */ waitMs(y ? 3 : 20);
   }
+  end(go() ? "painted" : "time was up");
 }
 // The same before the mouse is pressed on a window that has a queue of its own. In the same one everything stays in order.
 inline void landedBefore(POINT p) { HWND h; { std::lock_guard<std::mutex> l(g_dueM); h = g_due.h; } if (!h) return; HWND at = WindowFromPoint(p); if (!at || GetWindowThreadProcessId(at, nullptr) != GetWindowThreadProcessId(h, nullptr)) landed(); }

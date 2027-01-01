@@ -126,7 +126,7 @@ static Focus g_focus;
 
 // --- hands
 static void actRun(Json& j) {
-  const std::string& op = j["op"].str(); int id = j["id"].i(); std::string err; double t0 = nowMs(); W w; w.k("ok").v(true);
+  const std::string& op = j["op"].str(); int id = j["id"].i(); std::string err; double t0 = nowMs(); W w; w.k("ok").v(true); g_sign.clear();
   bool asks = op == "windows" || op == "typed" || op == "own" || op == "pointer" || op == "front" || op == "boost" || op == "at" || op == "bar"; if (!asks && stopped()) return fail(id, "cancelled"); if (!asks) beforeAct(); if (op == "type" || op == "keys" || op == "click" || op == "scroll" || op == "drag") letGo(); if (op == "type" || op == "keys" || op == "hold") keysToFront();
   double ms = j["ms"].num(0); int x = j["x"].i(), y = j["y"].i(); if ((op == "type" || op == "keys" || op == "hold") && elsewhere((HWND)(intptr_t)(long long)j["win"].num(0))) return fail(id, "another window came to the front before it could be typed");
   if (op == "move") { if (!glide(x, y, ms)) err = "cancelled"; }
@@ -159,7 +159,7 @@ static void actRun(Json& j) {
   else if (op == "bar") { HWND h = (HWND)(intptr_t)(long long)j["hwnd"].num(); if (j["take"].yes() && isOwn(h) && !takeKeyboard(h)) w.k("gone").v(true); if (j["give"].yes()) giveKeyboard(h); w.k("front").v(GetForegroundWindow() == h); }  // does our own typing bar really have the keyboard? Windows does not always hand it over to a program that asks for it
   else if (op == "own") { int i = 0; for (auto& s : g_ownWindows) s = nullptr; for (auto& h : j["hwnds"].a) if (i < 16) g_ownWindows[i++] = (HWND)(intptr_t)(long long)h.num(); if (j["layer"].num() > 0) neverNext((HWND)(intptr_t)(long long)j["layer"].num()); std::vector<RECT> v; for (auto& b : j["boxes"].a) v.push_back({b.at(0).i(), b.at(1).i(), b.at(0).i() + b.at(2).i(), b.at(1).i() + b.at(3).i()}); std::lock_guard<std::mutex> l(g_boxM); g_boxes = v; }
   else err = "unknown action: " + op;
-  if (!err.empty()) return fail(id, err); w.k("ms").v(nowMs() - t0); reply(id, w);
+  if (!err.empty()) return fail(id, err); if (!g_sign.empty()) w.k("letters").v(g_sign); w.k("ms").v(nowMs() - t0); reply(id, w);
 }
 
 // Reading the installed apps takes a while on a slow PC, so it has a thread of its own and nothing waits for it.
