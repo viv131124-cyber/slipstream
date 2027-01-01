@@ -22,7 +22,7 @@ const ARROW = /^(?:left|right|up|down)$/;
 const WHOLE = 650, HANGS = 1250;  /* "... my messages from", and then they think */
 
 // --- comparing two readings of a text, letter by letter and word by word
-const NEAR = 40, FAR = 60; const head = (a, b) => { let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++; return k; }, bits = (t) => [...t.matchAll(/(\s*)(\S+)/g)].map((m) => ({ w: m[2], at: m.index + m[1].length, n: m[1].replace(/[^\n]+/g, '') + m[2].toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') }));  /* a new line before it makes it another word */
+const NEAR = 40; const head = (a, b) => { let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++; return k; }, bits = (t) => [...t.matchAll(/(\s*)(\S+)/g)].map((m) => ({ w: m[2], at: m.index + m[1].length, n: m[1].replace(/[^\n]+/g, '') + m[2].toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') }));  /* a new line before it makes it another word */
 // What both begin with, in whole words, without the last word of the newer one: that may still be growing.
 const agreed = (now, was, less = 1) => { const a = now.split(/(?<=\s)/), b = was.split(/(?<=\s)/); let k = 0; while (k < a.length - less && k < b.length && a[k] === b[k]) k++; return a.slice(0, k).join(''); };
 // The first word from which on it has to be written anew: another word, or another comma or capital in the last `near` letters. -1: none.
@@ -109,8 +109,8 @@ class Voice {
     const have = this.typed; if (!want || want === have) return; if (want.startsWith(have)) return this.more(want.slice(have.length)); const a = bits(have), b = bits(want), i = differ(a, b, have.length, NEAR); if (i < 0) { if (b.length > a.length) this.from(have, want, a, b, a.length); return; }
     if (split(have, want, a, b, i)[0] >= have.length) return this.from(have, want, a, b, i);  /* nothing has to be taken back for it */ const f = bits(firm)[i], t = this.h.now(); if (!f || f.w !== b[i].w || b.length < a.length - 2 || t - this.fixT < (have.length - a[i].at > NEAR ? 1500 : 700)) return; this.fixT = t; this.from(have, want, a, b, i);
   }
-  // They have paused, or that was all: now it has to be right.
-  write(want) { const have = this.typed; if (want === have) return; if (want.startsWith(have)) return this.more(want.slice(have.length)); const a = bits(have), b = bits(want), i = differ(a, b, have.length, FAR); this.from(have, want, a, b, i < 0 ? Math.min(a.length, b.length) : i); }
+  // They have paused, or that was all: now it has to be right, with every comma. What was settled before does not change any more (see commit() in listener.js), so this never goes back further than a few lines.
+  write(want) { const have = this.typed; if (want === have) return; const k = head(have, want); this.back(have, k, want.slice(k)); }
   from(have, want, a, b, i) { const [x, y] = split(have, want, a, b, i); if (x < have.length || y < want.length) this.back(have, x, want.slice(y)); }
   more(x) { this.typed += x; this.h.typeMore(x); }
   back(have, k, x) { this.typed = have.slice(0, k) + x; if (k < have.length) this.h.typeFix(have.length - k, x); else this.h.typeMore(x); }
