@@ -21,7 +21,7 @@ const KEEPS = MAC ? /textedit|\bnotes\b|stickies/i : /notepad/i;
 const whole = (o) => ({ x: Math.round(o.x + o.w / 2), y: Math.round(o.y + o.h / 2), box: [o.x, o.y, o.w, o.h] });  // the middle of a thing, and all of it
 class Hands {
   constructor(link, { size = [1280, 800], onCursor = () => {}, log = () => {} } = {}) {
-    this.genOf = new WeakMap(); this.homeOf = new WeakMap(); this.holds = 0; this.scrollT = -1e9; this.beats = []; this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.ripe = new Set();
+    this.genOf = new WeakMap(); this.homeOf = new WeakMap(); this.times = new Map(); this.holds = 0; this.scrollT = -1e9; this.beats = []; this.link = link; this.size = size; this.onCursor = onCursor; this.log = log; this.view = null; this.dirty = true; this.busyLook = null; this.apps = []; this.windows = []; this.speed = 'fast'; this.keepPointer = true; this.alive = false; this.changeT = 0; this.els = []; this.quietTimer = null; this.watching = false; this.ripe = new Set();
     link.on('change', (e) => { if (e && e.calm === false) { this.old = true; return; }  /* only a video or something else that never stops moving: the picture is old, but nothing has happened */ this.dirty = true; this.changeT = performance.now(); this.beats.push({ t: this.changeT, n: (e && e.cells) || 1000 }); if (this.beats.length > 60) this.beats.shift(); if (this.alive) { clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.look().catch(() => {}), e && e.cells < 12 && this.changeT - this.scrollT < 1300 ? 600 : 60); } });  /* half a second after a scroll the button under the pointer lights up: no reason for another list, which would only be in the way of a click */
   }
   async begin() { await this.refreshApps(true); await this.refreshWindows(); }
@@ -38,12 +38,12 @@ class Hands {
   look(force) {
     if (this.pending && !force) { const p = this.pending; return this.arrived(5000).then(() => this.look(this.pending === p)); } if (this.busyLook && !force) return this.busyLook.then((v) => this.listed(v));  /* first of all: until the new picture is there, the last one is out of date */ if (!force && this.view && !this.dirty && !this.old && !this.rolled) return this.listed(this.view); this.dirty = this.old = false; const t = performance.now();
     const p = (async () => {
-      const ui = this.scan(), shot = await this.link.request({ op: 'shot', w: this.size[0], h: this.size[1], q: 0.7 }); if (!shot.ok) throw new Error(shot.err || 'no picture'); const known = shot.title !== undefined, was = this.view || {}; if (known && (await this.follow(shot))) return this.look(true);
-      const v = { img: shot.img, w: shot.w, h: shot.h, k: shot.sw / shot.w, ox: shot.ox + shot.sx, oy: shot.oy + shot.sy, t: performance.now(), ms: Math.round(performance.now() - t), els: [], title: known ? shot.title : was.title, exe: known ? shot.exe : was.exe, hwnd: known ? shot.hwnd : was.hwnd, admin: known ? shot.admin : was.admin, tops: shot.tops }; v.list = listThings([], () => null);
+      const ui = this.scan(), behind = !!this.nextScan, shot = await this.link.request({ op: 'shot', w: this.size[0], h: this.size[1], q: 0.7 }); if (!shot.ok) throw new Error(shot.err || 'no picture'); const known = shot.title !== undefined, was = this.view || {}; if (known && (await this.follow(shot))) return this.look(true);
+      const v = { img: shot.img, w: shot.w, h: shot.h, k: shot.sw / shot.w, ox: shot.ox + shot.sx, oy: shot.oy + shot.sy, t: performance.now(), ms: Math.round(performance.now() - t), els: [], title: known ? shot.title : was.title, exe: known ? shot.exe : was.exe, hwnd: known ? shot.hwnd : was.hwnd, admin: known ? shot.admin : was.admin, tops: shot.tops, behind }; v.list = listThings([], () => null);
       if (known && this.elsOf !== undefined && this.elsOf !== shot.hwnd) this.els = [];  /* what was in the last window is not in this one */
       v.wait = ui.then(async (u) => {
         v.wait = null; if (!u || !u.ok || (known && u.hwnd !== undefined && u.hwnd !== v.hwnd)) { if (this.view === v) this.dirty = true; return; } if (!known) { Object.assign(v, { title: u.title, exe: u.exe, hwnd: u.hwnd, admin: u.admin }); if (await this.follow(u)) { v.moved = true; return; } }
-        this.take(v, u); this.scanMs = u.ms; v.page = new Promise((k) => { v.ready = k; }); this.ripen(v, u).catch(() => {}).finally(v.ready);
+        this.take(v, u); v.page = new Promise((k) => { v.ready = k; }); this.ripen(v, u).catch(() => {}).finally(v.ready);
       }); this.view = v; return v;
     })().finally(() => { if (this.busyLook === p) this.busyLook = null; }); this.busyLook = p; return p.then((v) => this.listed(v));
   }
@@ -51,11 +51,14 @@ class Hands {
   listedIn(u) { for (const e of u.els) { this.genOf.set(e, u.gen); this.homeOf.set(e, u.hwnd); } }
   known(u) { this.listedIn(u); this.els = u.els; this.elsOf = u.hwnd; this.elsTops = u.tops; this.web = u.lazy; }
   take(v, u) { this.listedIn(u); v.els = u.els; v.gen = u.gen; if (v.tops === undefined) v.tops = u.tops; v.lazy = !!u.lazy; v.list = listThings(v.els, (x, y) => this.toPicture(v, x, y)); if (this.view === v || !this.view) this.known(u); }
-  // Waits for the list for about as long as the last one took. One that takes far too long is not waited for: the picture says enough to go on with.
+  // How long a list of this window takes: the better one of the last two. The very first one in a program often takes several times as long as all that follow.
+  took(u) { if (!(u.ms >= 0)) return; const l = this.times.get(u.hwnd) || []; this.times.delete(u.hwnd); this.times.set(u.hwnd, [u.ms, ...l].slice(0, 2)); if (this.times.size > 60) this.times.delete(this.times.keys().next().value); }
+  usual(h) { const l = this.times.get(h); return l && Math.min(...l); }
+  // Waits for the list for a little longer than it usually takes (and longer still when it has to wait for another one that is being made). One that takes far too long is not waited for: the picture says enough to go on with.
   // The first time in a browser window, the page is worth waiting for a little longer: without it there is only the frame of the window.
   async listed(v) {
-    if (v.wait) { const ms = this.scanMs === undefined ? 700 : this.scanMs > 600 ? 60 : Math.max(200, Math.min(450, this.scanMs * 1.3)); await Promise.race([v.wait, sleep(ms)]); }
-    if (v.lazy && v.page && !this.ripe.has(v.hwnd) && !(this.scanMs > 600)) await Promise.race([v.page, sleep(900)]); while (v.next) v = v.next; return v.moved ? this.look(true) : v;
+    if (v.wait) { const s = this.usual(v.hwnd), ms = s === undefined ? 700 : s > 600 ? 60 : Math.min(800, Math.max(200, s * (v.behind ? 2.2 : 1.3))); await Promise.race([v.wait, sleep(ms)]); if (v.wait) this.log(`no list after ${Math.round(ms)} ms (${s === undefined ? 'the first one' : 'usually ' + Math.round(s)}${v.behind ? ', behind another one' : ''}): only the picture`); }
+    if (v.lazy && v.page && !this.ripe.has(v.hwnd) && !(this.usual(v.hwnd) > 600)) await Promise.race([v.page, sleep(900)]); while (v.next) v = v.next; return v.moved ? this.look(true) : v;
   }
   // Browsers, and apps that are made of web pages, only build the list of what is on a page once somebody has asked for it, and say nothing when it is ready or different: on the screen nothing moves.
   // So such a window is asked again and again until the page is in the list and stays the same, and once more after every change. Each new list goes into a new view with the same picture: the AI may still be answering with the numbers of an earlier one.
@@ -80,7 +83,7 @@ class Hands {
   // The list, asked for again when it had to be made too early: they have scrolled once more, or things have moved while it was being made.
   // `stiff`: a window in whose list nothing ever moves (a map, a PDF) is not waited for a third time.
   async asked() {
-    const get = () => { this.begun = true; return this.link.request({ op: 'ui', max: 220, texts: true }, 6000).then((r) => { if (r && r.ok && r.els) this.listedIn(r); return r; }, () => null); }; let u = null;
+    const get = () => { this.begun = true; return this.link.request({ op: 'ui', max: 220, texts: true }, 6000).then((r) => { if (r && r.ok && r.els) { this.listedIn(r); this.took(r); } return r; }, () => null); }; let u = null;
     for (let k = 0; k < 4; k++) {
       const s = this.rolled; if (!s) return u || get(); this.begun = false; await s.go; await this.landed(s); const was = s.last; u = await get(); if (this.rolled !== s) continue;
       if (u && u.ok && u.hwnd === s.hwnd && performance.now() - s.t < 2500 && s.marks.length && (await this.places(s)) !== was) continue;
@@ -170,6 +173,7 @@ class Hands {
   // --- what words are about: where that is, so that they can be shown beside it. Nothing is done for this: no window is brought to the front and nothing is scrolled.
   // `at`: a place as the AI gives it, or `e`: a thing. null: it cannot be seen. `tie`: what now() needs to find it again when it moves.
   async beside(v, at, e = null) {
+    if (at && !at.box && v.wait) await Promise.race([v.wait, sleep(160)]);  /* the answer came before the list: with it, a place in the picture is a thing */
     if (at && at.box) return { x: v.ox + at.box[0] * v.k, y: v.oy + at.box[1] * v.k, w: at.box[2] * v.k, h: at.box[3] * v.k }; if (!e && at) e = this.thing(v, at) || (at.name && v.els !== this.els ? this.thing({ ...v, els: this.els }, at) : null);
     const p = at && Number.isFinite(at.x) ? this.toScreen(v, at) : null; if (!e && p) e = v.els.filter((d) => d.r === 'document' && p.x >= d.x && p.y >= d.y && p.x <= d.x + d.w && p.y <= d.y + d.h).sort((a, b) => a.w * a.h - b.w * b.h)[0]; /* in the middle of a page: it goes along with that */ if (!e) return p && { x: p.x, y: p.y, w: 0, h: 0 }; if (!e.i) return e.w > 0 && e.h > 0 ? { x: e.x, y: e.y, w: e.w, h: e.h } : null;  /* only known from asking about one point: nobody can say later where it is */
     const tie = { e, hold: ++this.holds, gen: this.genOf.get(e) || v.gen, hwnd: e.tb ? 0 : this.homeOf.get(e) || v.hwnd, off: p && [p.x - e.x, p.y - e.y] }, b = await Promise.race([this.now(tie), sleep(160)]); return b === null ? null : { ...(b || { x: e.x, y: e.y, w: e.w, h: e.h, ...(p ? { px: p.x, py: p.y } : {}) }), tie };  /* a program that does not answer in time does not hold the words up: until it does, the place in the list has to do */
