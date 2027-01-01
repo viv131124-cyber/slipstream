@@ -6,7 +6,7 @@ const RATE = 16000; const { press } = require('./carrier'); const { ON } = requi
 class Listener {
   // sherpa: the sherpa-onnx-node module. emit(event) receives {type: ready|speech|partial|pause|final|level}
   constructor(sherpa, dir, emit, opt = {}) {
-    const path = require('path'); const f = (n) => path.join(dir, n); this.emit = emit; this.o = { hop: 45, second: 1.2, threads: 2, pauseMs: 110, endMs: 1300, pre: 0.36, maxSec: 14, pad: 0.1, first: 640, again: 240, reach: 2100, gap: 260, sure: -1.8, sureLong: -1.8, sureOwn: -1, sureOn: -0.4, over: 0.25, lead: 0.3, rest: 0, ...opt };
+    const path = require('path'); const f = (n) => path.join(dir, n); this.emit = emit; this.o = { hop: 45, second: 1.2, threads: 2, pauseMs: 110, endMs: 1300, pre: 0.36, maxSec: 14, pad: 0.1, first: 640, again: 240, reach: 2100, gap: 260, sure: -1.8, sureLong: -1.8, sureOwn: -1, sureOn: -0.4, over: 0.25, lead: 0.3, rest: 0, level: 0.14, lift: 300, ...opt };
     this.rec = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { transducer: { encoder: f('encoder.int8.onnx'), decoder: f('decoder.int8.onnx'), joiner: f('joiner.int8.onnx') }, modelType: 'nemo_transducer', tokens: f('tokens.txt'), numThreads: this.o.threads, provider: 'cpu', debug: 0 }, ...(this.o.beam ? { decodingMethod: 'modified_beam_search', maxActivePaths: this.o.beam } : { decodingMethod: 'greedy_search' }) });
     this.vad = new sherpa.Vad({ sileroVad: { model: f('silero_vad.onnx'), threshold: 0.42, minSpeechDuration: 0.05, minSilenceDuration: 0.09, windowSize: 512, maxSpeechDuration: 60 }, sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: 0 }, 70);
     this.buf = new Float32Array(RATE * 32); this.n = 0; this.base = 0; this.total = 0; this.ring = new Float32Array(Math.round(RATE * this.o.pre)); this.rn = 0; this.win = new Float32Array(512); this.wn = 0;
@@ -41,15 +41,17 @@ class Listener {
     if (silent >= this.o.endMs) { this.finish(); return true; }
     if (this.n > RATE * this.o.maxSec || this.n > RATE * 8 && this.decMs > 450) this.commit(); return did;  /* earlier on a slow computer: the words would come later and later */
   }
+  // Every phrase is read at the same loudness, so that a quiet microphone, or somebody who sits far away, is understood as well as anybody else. Its level is what one moment (20 ms) in ten is louder than; quiet ones are raised to what the recogniser likes best.
+  raise(x, n) { const l = []; for (let i = 0; i + 320 <= n; i += 320) { let e = 0; for (let j = i; j < i + 320; j++) e += x[j] * x[j]; l.push(e); } if (!l.length) return 1; l.sort((a, b) => a - b); const now = Math.sqrt(l[Math.floor(l.length * 0.9)] / 320), g = Math.min(this.o.lift, this.o.level / Math.max(now, 1e-6)); if (g <= 1) return 1; for (let i = 0; i < n; i++) x[i] *= g; return g; }
   // A very short phrase is read twice at the same time: as it is, and with the carrier word in front.
   async read() {
-    const pad = Math.round(this.o.pad * RATE), x = new Float32Array(this.n + pad); x.set(this.buf.subarray(0, this.n)); this.lastDecN = this.n; const slow = this.decMs > 70, twice = this.n - this.skip < RATE * this.o.second && this.words.length <= 1 && (!slow || !this.words.length || this.quietMs() >= 40);  /* on a slow PC the second reading waits until the word seems to be over */
-    const [r, two] = await Promise.all([this.decode(x), twice ? this.second() : null]), alt = r.words.length <= 1 ? two : null; this.text = r.text; this.words = r.words.map((w) => ({ w: w.w, t: w.t + this.base / RATE, e: w.e + this.base / RATE })); this.seq++;
+    const pad = Math.round(this.o.pad * RATE), x = new Float32Array(this.n + pad); x.set(this.buf.subarray(0, this.n)); const g = this.raise(x, this.n); this.lastDecN = this.n; const slow = this.decMs > 70, twice = this.n - this.skip < RATE * this.o.second && this.words.length <= 1 && (!slow || !this.words.length || this.quietMs() >= 40);  /* on a slow PC the second reading waits until the word seems to be over */
+    const [r, two] = await Promise.all([this.decode(x), twice ? this.second(g) : null]), alt = r.words.length <= 1 ? two : null; this.text = r.text; this.words = r.words.map((w) => ({ w: w.w, t: w.t + this.base / RATE, e: w.e + this.base / RATE })); this.seq++;
     this.emit({ type: 'partial', utt: this.utt, cut: this.cuts, seq: this.seq, text: r.text, words: this.words, alt, quiet: Math.round(this.quietMs()), silent: Math.round(this.silentMs()), ms: Math.round(r.ms), at: this.total / RATE });
   }
   // A second opinion on a very short phrase: the same sound with the carrier word in front of it. Only what comes after the carrier counts.
-  async second() {
-    const c = this.carrier, from = this.skip, pre = 1600 + c.length + 960, x = new Float32Array(pre + this.n - from + Math.round(this.o.pad * RATE)); for (let i = 0; i < pre; i++) x[i] = ((i * 7919) % 1000 / 1000 - 0.5) * 0.0006; for (let i = 0; i < c.length; i++) x[1600 + i] += c[i]; x.set(this.buf.subarray(from, this.n), pre);
+  async second(g = 1) {
+    const c = this.carrier, from = this.skip, pre = 1600 + c.length + 960, x = new Float32Array(pre + this.n - from + Math.round(this.o.pad * RATE)); for (let i = 0; i < pre; i++) x[i] = ((i * 7919) % 1000 / 1000 - 0.5) * 0.0006; for (let i = 0; i < c.length; i++) x[1600 + i] += c[i]; x.set(this.buf.subarray(from, this.n), pre); if (g > 1) for (let i = pre; i < pre + this.n - from; i++) x[i] *= g;
     const r = await this.decode(x), after = (1600 + c.length + 200) / RATE; return r.words.filter((w) => w.t > after).map((w) => w.w).join(' ');
   }
   finish() { const e = { type: 'final', utt: this.utt, cut: this.cuts, text: this.text, words: this.words }; this.on = false; this.n = 0; this.rn = 0; this.paused = false; this.emit(e); }
@@ -77,7 +79,7 @@ class Listener {
   }
   // Is the name at the beginning? It counts when it is over: something else follows, or a moment without a voice. Otherwise it is read once more, a little later.
   async named(silent) {
-    const x = new Float32Array(this.n + Math.round(this.o.pad * RATE)); x.set(this.buf.subarray(0, this.n)); this.lastDecN = this.n; const end = this.n / RATE, r = await this.decode(x, this.names.hot), hit = this.names.find(r.raw); if (this.o.seen) this.o.seen(r.text, hit, { end, silent });
+    const x = new Float32Array(this.n + Math.round(this.o.pad * RATE)); x.set(this.buf.subarray(0, this.n)); this.raise(x, this.n); this.lastDecN = this.n; const end = this.n / RATE, r = await this.decode(x, this.names.hot), hit = this.names.find(r.raw); if (this.o.seen) this.o.seen(r.text, hit, { end, silent });
     if (!hit || hit.sure < (hit.long ? this.o.sureLong : hit.own ? this.o.sureOwn : ON.has(hit.word) ? this.o.sureOn : this.o.sure) || /^st/.test(hit.word) && !hit.long || hit.next === null && silent < this.o.pauseMs && end - hit.to < this.o.over) return false;
     // What follows in the same breath is the first command. The cut goes to the quietest moment between the two.
     const t0 = this.base / RATE; let at = this.gap(t0 + hit.to + 0.1, t0 + (hit.next === null ? end : hit.next + 0.02));

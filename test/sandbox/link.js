@@ -11,6 +11,7 @@ class SandboxLink extends EventEmitter {
   async request(m) { try { const r = await this.op(m); return { ok: true, ...(r || {}) }; } catch (e) { return { ok: false, err: e.message }; } }
   async op(m) {
     const c = this.win.webContents; if (!['shot', 'ui', 'settle', 'watch', 'busy', 'arm', 'cancel', 'apps', 'windows', 'where', 'peek', 'ping', 'own', 'screen', 'front', 'boost', 'at'].includes(m.op)) this.log.push({ t: performance.now(), ...m });
+    if (m.win && /^(?:type|keys|hold)$/.test(m.op) && (await this.front()).hwnd !== m.win) throw new Error('another window came to the front before it could be typed');  /* like the real helpers */
     switch (m.op) {
       case 'shot': { let i = this.img || await c.capturePage(); const s = i.getSize(); let sx = 0, sy = 0, sw = s.width, sh = s.height; if (m.crop) { [sx, sy, sw, sh] = m.crop; sw = Math.min(sw, s.width - sx); sh = Math.min(sh, s.height - sy); i = i.crop({ x: sx, y: sy, width: sw, height: sh }); } const k = Math.min(1, m.w / sw, m.h / sh); if (k < 1) i = i.resize({ width: Math.round(sw * k), quality: 'good' }); const o = i.getSize(); const f = await this.front(); return { ...f, img: i.toJPEG(Math.round((m.q || 0.7) * 100)), w: o.width, h: o.height, sx, sy, sw, sh, ox: 0, oy: 0 }; }
       case 'front': return this.front();

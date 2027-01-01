@@ -6,6 +6,7 @@
 #include "apps.hpp"
 #include "hooks.hpp"
 #include "older.hpp"
+#include "mic.hpp"
 #include "../share/reflex.hpp"
 #include <timeapi.h>
 #include <io.h>
@@ -168,7 +169,7 @@ static void appsRun(int id) { std::thread([id] { CoInitializeEx(nullptr, COINIT_
 static bool readAll(void* p, DWORD n) { HANDLE h = GetStdHandle(STD_INPUT_HANDLE); DWORD off = 0; while (off < n) { DWORD r = 0; if (!ReadFile(h, (char*)p + off, n - off, &r, nullptr) || !r) return false; off += r; } return true; }
 
 int main() {
-  if (olderAsked()) return 0;
+  if (olderAsked()) return 0; { int code = 0; if (micAsked(code)) ExitProcess(code); }
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY); timeBeginPeriod(1); fullSpeed(GetCurrentProcess(), true); CoInitializeEx(nullptr, COINIT_MULTITHREADED); g_out.start();
   g_act.start(actRun, [] { g_focus.init(); g_reads = [](int n, std::string& s) { return g_focus.before(n, s); }; }, [] { g_focus.a.reset(); }); g_eye.idle = [] { g_eyes.idle(); }; g_eye.idleMs = 400; g_eye.start([](Json& j) { g_eyes.run(j); }, [] { g_eyes.init(); }, nullptr); g_ui.start(uiRun, [] { std::lock_guard<std::mutex> l(g_uiaM); if (!g_uia.init()) g_out.json(W().k("ev").v("warn").k("what").v("screen reading by name is not available").done()); }, [] { g_uia.drop(); }); g_hooks.start();
   { std::string a = "["; bool f = true; for (auto& m : monitors()) { UINT dx = 96, dy = 96; typedef HRESULT(WINAPI * GD)(HMONITOR, int, UINT*, UINT*); static GD gd = (GD)(void*)GetProcAddress(LoadLibraryW(L"shcore.dll"), "GetDpiForMonitor"); if (gd) gd(m.h, 0, &dx, &dy); if (!f) a += ','; f = false; a += W().k("x").v(m.r.left).k("y").v(m.r.top).k("w").v(m.r.right - m.r.left).k("h").v(m.r.bottom - m.r.top).k("scale").v(dx / 96.0).k("primary").v(m.primary).done(); } g_out.json(W().k("ev").v("hello").k("v").v(1).k("admin").v(isElevated(GetCurrentProcessId())).k("screens").raw(a + "]").done()); }

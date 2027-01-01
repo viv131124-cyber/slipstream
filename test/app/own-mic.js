@@ -1,0 +1,10 @@
+// Stands in for the microphone program of the Windows helper (native/win/mic.hpp): it "records" a file, in real time, and starts at its beginning whenever the file is a new one. When it does, it writes the time into <file>.t
+// Usage: node own-mic.js <file.wav> <name of the microphone>. A file <file>.how says what goes wrong: none (there is no microphone), deny (not allowed), silent (nothing ever comes), dies (after a second), moves (another one is the usual one now, twice).
+const fs = require('fs'); const [file] = process.argv.slice(2), how = (() => { try { return fs.readFileSync(file + '.how', 'utf8').trim(); } catch { return ''; } })(); process.stdin.on('end', () => process.exit(0)); process.stdin.on('error', () => process.exit(0)); process.stdin.resume(); process.stdout.on('error', () => process.exit(0));
+if (how === 'none') process.exit(5); if (how === 'deny') process.exit(6); if (how === 'silent') setInterval(() => {}, 1000); else {
+  let sound = null, seen = 0, i = 0; const load = () => { const m = fs.statSync(file).mtimeMs; if (m === seen) return; const b = fs.readFileSync(file); if (b.length < 1000) return; seen = m; sound = b.subarray(b.indexOf('data') + 8); i = 0; fs.writeFileSync(file + '.t', String(Date.now())); };
+  load(); process.stderr.write(JSON.stringify({ name: 'Stand-in', usual: true }) + '\n'); const t0 = performance.now(); let n = 0, k = 0;
+  // 333 bytes too many at the first go: the pieces do not have to end between two values.
+  setInterval(() => { if (k++ % 4 === 0) try { load(); } catch {} const due = Math.floor((performance.now() - t0) * 32) & ~1; if (due <= n) return; let l = due - n; if (n === 0) l += 333; n += l; let b = sound.subarray(i, i + l); i += l; if (b.length < l) b = Buffer.concat([b, Buffer.alloc(l - b.length)]); process.stdout.write(b); }, 16);
+  if (how === 'dies') setTimeout(() => process.exit(4), 1000); if (how === 'moves') { const c = file + '.moved', m = fs.existsSync(c) ? +fs.readFileSync(c, 'utf8') : 0; if (m < 2) setTimeout(() => { fs.writeFileSync(c, String(m + 1)); process.exit(3); }, 700); }
+}

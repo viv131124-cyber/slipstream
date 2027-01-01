@@ -8,11 +8,13 @@
   const wireless = (l) => /bluetooth|hands-?free|airpods/i.test(l) || (/^headset \(/i.test(l) && !/\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i.test(l)), other = (l) => /virtual|aggregate|stereo mix|loopback|cable output|iphone|ipad/i.test(l);
   function best(id, all) { const real = all.filter((d) => d.kind === 'audioinput' && !/^(?:default|communications)$/.test(d.deviceId)), now = all.find((d) => d.kind === 'audioinput' && d.deviceId === (id || 'default')) || real[0]; if (!now) return id; const it = real.find((d) => d.deviceId === now.deviceId || (d.groupId && d.groupId === now.groupId)) || now; if (!wireless(it.label)) return id; const rest = real.filter((d) => !wireless(d.label) && !other(d.label)), b = rest.find((d) => /built-?in|array|internal/i.test(d.label)) || rest[0]; return b ? b.deviceId : id; }
   const live = () => !!stream && stream.getAudioTracks().some((t) => t.readyState === 'live'), told = () => host.send('mic', { ok: true, name: stream.getAudioTracks()[0].label });
-  // wish: { id, wait: only for the name, keep: whatever is open is right, again: open it anew even if it seems to be open }
-  let at = null, last = null;
+  // wish: { id, wait: only for the name, keep: whatever is open is right, again: open it anew even if it seems to be open, own: the helper can open it (ear/own.js) }
+  let at = null, last = null, mine = false;  /* mine: it is the helper that has it open, for us */
   async function start(wish) {
-    const g = ++gen, id = wish.id || ''; last = wish; if (wish.keep && live()) return told(); let want = id; if (wish.wait) try { want = best(id, await navigator.mediaDevices.enumerateDevices()) || ''; } catch {} if (g !== gen) return; if (live() && !wish.again && want === at) return told();
-    close(); at = want; const pick = want ? { deviceId: { [want === id ? 'ideal' : 'exact']: want } } : {}, get = (a) => navigator.mediaDevices.getUserMedia({ audio: { ...pick, ...a } }); try {
+    const g = ++gen, id = wish.id || ''; last = wish; if (wish.keep && mine) return; if (wish.keep && live()) return told(); let want = id, all = []; if (wish.wait) try { all = await navigator.mediaDevices.enumerateDevices(); want = best(id, all) || ''; } catch {} if (g !== gen) return;
+    if (wish.own && wish.wait) { close(); at = want; mine = true; const d = want && all.find((x) => x.kind === 'audioinput' && x.deviceId === want); return host.send('mic-own', d ? d.label : ''); } if (mine && wish.own && !wish.again && want === at) return;  /* a session by hand with the same one: it stays */
+    if (live() && !wish.again && want === at) return told();
+    close(); at = want; mine = false; const pick = want ? { deviceId: { [want === id ? 'ideal' : 'exact']: want } } : {}, get = (a) => navigator.mediaDevices.getUserMedia({ audio: { ...pick, ...a } }); try {
       let s; try { s = await get({ channelCount: 1, ...SOUND, ...(window.micTest || {}) }); } catch (e) { if (/^Not(?:Allowed|Found)Error$/.test(e.name)) throw e; await new Promise((r) => setTimeout(r, 300)); s = await get({}); }  // some drivers refuse special wishes, or need a moment after another app let go of them
       if (g !== gen) return s.getTracks().forEach((t) => t.stop()); stream = s; s.getTracks()[0].onended = () => { if (stream === s) host.send('mic', { ok: false, why: 'The microphone was disconnected.' }); };
       /* read straight from the microphone: an AudioContext would stand still whenever the speakers are blocked, and leave out pieces whenever the computer is busy */
@@ -20,7 +22,7 @@
     } catch (e) { if (g === gen) host.send('mic', { ok: false, why: e.name === 'NotAllowedError' ? /Mac/.test(navigator.userAgent) ? 'macOS is blocking the microphone. Allow it in the System Settings, under Privacy & Security > Microphone.' : 'Windows is blocking the microphone. Allow it in Settings > Privacy & security > Microphone.' : e.name === 'NotFoundError' ? 'No microphone was found.' : 'The microphone did not start: ' + e.message }); }
   }
   function close() { if (reader) reader.postMessage({ stop: true }); if (stream) { const s = stream; stream = null; s.getTracks().forEach((t) => t.stop()); } at = null; }
-  function stop() { gen++; last = null; close(); }
+  function stop() { gen++; last = null; mine = false; close(); }
   // Something was plugged in or taken away while it waits: the choice may be another one now.
   let moved = null; if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', () => { clearTimeout(moved); moved = setTimeout(() => { if (last && last.wait) start(last); }, 600); });
   window.mic = { start, stop, best }; if (window.host && host.on) host.on((t, d) => { if (t === 'mic') (d.on ? start(d) : stop()); });
