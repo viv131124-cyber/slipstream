@@ -14,7 +14,7 @@ struct Watch {
   std::thread th; CFRunLoopRef loop = nullptr; CFMachPortRef tap = nullptr, out = nullptr; std::atomic<bool> up{false}, over{false}; POINT last{-1, -1}; bool had = false; double moved = 0, movedT = 0, lastEsc = 0; bool tabDown = false, escDown = false; int held = 0; double dragT = 0;  /* the buttons that went down on something of ours */
 
   void user(const char* kind) {
-    const double t = nowMs(); g_lastUser = t; if (!g_agentBusy) return; stopAll(); g_agentBusy = false;  // stop at once, here, without waiting for the app
+    const double t = nowMs(); g_lastUser = t; if (*kind == 'k' || *kind == 'c') g_lastHit = t; if (!g_agentBusy) return; stopAll(); g_agentBusy = false;  // stop at once, here, without waiting for the app
     g_out.json(W().k("ev").v("user").k("kind").v(kind).done());
   }
   void press(const char* what, POINT p, CGEventRef e) { g_out.json(W().k("ev").v("press").k("what").v(what).k("x").v((int)p.x).k("y").v((int)p.y).k("n").v(std::max(1, (int)CGEventGetIntegerValueField(e, kCGMouseEventClickState))).done()); }
