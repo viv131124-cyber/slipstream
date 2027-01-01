@@ -1,6 +1,6 @@
 // Which way of typing comes out right in which kind of box, and how fast is it? Windows programs are made with very different toolkits, and some of them garble letters that come too quickly.
 // "auto" is what Slipstream does; the other ways are there to compare. Run: node test/win/typing.js <box>[,<box>]
-const { execFileSync, spawn } = require('child_process'); const path = require('path'), fs = require('fs'); const { sleep, until, med, must, test, done, results, helper, openPage, bring, out } = require('./lib');
+const { execFileSync, spawn } = require('child_process'); const path = require('path'), fs = require('fs'); const { sleep, until, med, must, test, done, results, helper, openPage, bring, stray, out } = require('./lib');
 const WAYS = { auto: {}, calm: { cps: 60 }, bursts: { how: 'packet', rounds: 0 }, '3 rounds': { how: 'packet', rounds: 3 }, '20 ms': { how: 'packet', gap: 20 }, replace: { how: 'replace' } };
 const LONG = 'Dear Andrew, thanks for the photos from Saturday. I think we should meet on Thursday at 4:30, because the 11 o’clock slot is taken. Bring the 2 boxes, please, and tell Zoë that room 1112 is booked.'; const TEXTS = { short: 'hello from the bar', mixed: 'Grüße an Zoë, 你好 😀 (aaa 1112223) "OK"?', long: LONG, lines: 'one\ntwo\n\nthree 33' };
 // Where do two texts part?
@@ -24,6 +24,20 @@ const diff = (got, want) => { if (got === want) return 'right, but late'; let k 
   const table = [], open = async (b, name) => { for (const w of (await ask({ op: 'windows' })).wins) if (!w.min) await ask({ op: 'win', what: 'min', hwnd: w.hwnd }).catch(() => {}); await b.open(); const w = await front(); await H.save('typing-' + name); return w; };
   // Test machines open windows of their own at any time. If one comes in between, that try says nothing about typing: it is put away, and the try is made again.
   const back = async (w, when) => { const f = await front(); if (f && f.hwnd === w.hwnd) return true; console.log(`   ${when}: "${f ? f.title.slice(0, 60) + '" (' + f.exe : 'nothing" ('}) was in front`); if (f) await ask({ op: 'win', what: 'min', hwnd: f.hwnd }).catch(() => {}); await ask({ op: 'win', what: 'focus', hwnd: w.hwnd }).catch(() => {}); await sleep(300); return false; };
+  // ONLY=slow: the program runs at about a tenth of its speed, and another window comes to the front right after the text has been sent. All of it has to have arrived.
+  if (process.env.ONLY === 'slow') {
+    const me = new (require('./person').Person)(); await me.start(); const s = await stray(ask); for (const [name, b] of Object.entries(BOXES)) {
+      if ((only.length && !only.includes(name)) || (b.exe && !fs.existsSync(b.exe))) continue; await test('slow ' + name, async () => {
+        const w = await open(b, name), text = b.one ? 'hello from the bar' : LONG, l = [], bad = []; console.log(`   ${name}: ${await me.probe('Look()')}`);
+        for (let i = 0; i < 6; i++) {
+          const slow = i < 5; if (!(await back(w, 'before'))) { i--; continue; } await b.wipe(); await until(async () => !(await b.get()), 900, 30); if (slow) await me.probe('Slow(40, 4)'); const t = performance.now(), r = await link.request({ op: 'type', text, cps: 0 }, 30000), t1 = performance.now(), f = await link.request({ op: 'win', what: 'focus', hwnd: s.hwnd }, 9000), t2 = performance.now(); if (slow) await me.probe('Free()');
+          await sleep(300); await ask({ op: 'win', what: 'focus', hwnd: w.hwnd }); await sleep(250); const got = await until(async () => { const g = await b.get(); return g === text && g; }, 1500, 50) || (await b.get()); l.push(`${slow ? '' : 'at full speed: '}${Math.round(t1 - t)} + ${Math.round(t2 - t1)} ms`); if (!r.ok || !f.ok || got !== text) bad.push(`${l[l.length - 1]}: ${r.ok && f.ok ? diff(got, text) : r.err || f.err}`);
+        }
+        await b.close(w); must(!bad.length, `${bad.length} of 6 went wrong: ${bad.join(' | ')}`); return `6 of 6; sending + until the other window was in front: ${l.join(', ')}`;
+      }, 120000); await me.probe('Free()'); if (!results[results.length - 1].ok) { await H.save('slow-' + name + '-failed').catch(() => {}); try { await b.close(await front()); } catch {} }
+    }
+    await s.close(); const code = done('typing'); me.stop(); link.stop(); return setTimeout(() => process.exit(code), 300);
+  }
   for (const [name, b] of Object.entries(BOXES)) {
     if (only.length && !only.includes(name)) continue; if (b.exe && !fs.existsSync(b.exe)) { await test(name, async () => 'not on this machine'); continue; } let w = null;
     await test(name, async () => {

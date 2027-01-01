@@ -2,6 +2,7 @@
 #pragma once
 #include "common.hpp"
 #include <map>
+#include <set>
 
 inline void sendMouse(DWORD flags, int x, int y, DWORD data = 0) {
   INPUT i{}; i.type = INPUT_MOUSE; i.mi.dwFlags = flags; i.mi.mouseData = data; i.mi.dwExtraInfo = SLIP_MAGIC;
@@ -43,13 +44,24 @@ inline bool keyOf(std::string k, Key& out) {
 inline void sendKey(Key k, bool up) { INPUT i{}; i.type = INPUT_KEYBOARD; i.ki.wVk = k.vk; i.ki.wScan = (WORD)MapVirtualKeyW(k.vk, MAPVK_VK_TO_VSC); i.ki.dwFlags = (k.ext ? KEYEVENTF_EXTENDEDKEY : 0) | (up ? KEYEVENTF_KEYUP : 0); i.ki.dwExtraInfo = SLIP_MAGIC; SendInput(1, &i, sizeof i); }
 
 // Keys and letters wait in a queue that belongs to the window they are for. When the keyboard goes to another window, Windows throws away what that one has not looked at yet: a slow program would lose most of a text.
-// So before the keyboard goes anywhere else, the window gets the time to take what was sent to it. It answers a question (WM_NULL) whenever it looks for its next message, and takes one of those that wait each time: after as many answers as there are messages, all of them have been taken.
+// So before the keyboard goes anywhere else, the window gets the time to take what was sent to it. Two signs say that it has:
+// - It answers a question (WM_NULL) when it looks for its next message, and takes at most one of those that wait each time. Some programs look several times for each one, so this is only the least that has to be waited for.
+// - It is asked to paint one point again. Windows only passes that on when nothing else waits for the program, neither keys nor letters. So once the point has been painted, everything that was sent before has been taken.
 struct Due { HWND h = nullptr; int n = 0; double t = 0; };
 inline std::mutex g_dueM; inline Due g_due;
 inline void owes(HWND h, int n) { if (!h || n <= 0) return; std::lock_guard<std::mutex> l(g_dueM); const double t = nowMs(); g_due = {h, (g_due.h == h && t - g_due.t < 5000 ? g_due.n : 0) + n, t}; }
+struct Point {
+  HWND h = nullptr; POINT p{}; HRGN g = nullptr;
+  explicit Point(HWND w) { RECT c; if (!w || !IsWindowVisible(w) || !GetClientRect(w, &c) || c.right < 2 || c.bottom < 2) return; p = {c.right - 1, c.bottom - 1}; const RECT r{p.x, p.y, p.x + 1, p.y + 1}; if (RedrawWindow(w, &r, nullptr, RDW_INVALIDATE) && (g = CreateRectRgn(0, 0, 0, 0))) h = w; }
+  ~Point() { if (g) DeleteObject(g); } Point(const Point&) = delete; Point& operator=(const Point&) = delete;
+  bool waits() const { return h && GetUpdateRgn(h, g, FALSE) > NULLREGION && PtInRegion(g, p.x, p.y); }
+};
 inline void landed(double most = 3000) {
-  Due d; { std::lock_guard<std::mutex> l(g_dueM); d = g_due; g_due = Due{}; } if (!d.h || nowMs() - d.t > 5000) return; const bool was = stopped(); const double t = nowMs();
-  for (int i = 0; i < d.n && nowMs() - t < most && (was || !stopped());) { DWORD_PTR r; SetLastError(0); if (SendMessageTimeoutW(d.h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 40, &r)) i++; else if (GetLastError() != ERROR_TIMEOUT) return; else waitMs(2); }
+  Due d; { std::lock_guard<std::mutex> l(g_dueM); d = g_due; g_due = Due{}; } if (!d.h || nowMs() - d.t > 5000) return; const bool was = stopped(); const double t = nowMs(); auto go = [&] { return nowMs() - t < most && (was || !stopped()); };
+  auto ask = [&] { DWORD_PTR r; SetLastError(0); return SendMessageTimeoutW(d.h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 40, &r) ? 1 : GetLastError() == ERROR_TIMEOUT ? 0 : -1; };
+  static std::set<std::wstring> never; wchar_t c[96] = L""; GetClassNameW(d.h, c, 96); const HWND r = GetAncestor(d.h, GA_ROOT); const Point box(never.count(c) ? nullptr : d.h), frame(r != d.h && !never.count(std::wstring(c) + L"^") ? r : nullptr);  /* the box may paint itself in the middle of it, the window around it does not */
+  for (int i = 0; i < d.n && go();) { const int k = ask(); if (k < 0) return; if (k) i++; else waitMs(2); }
+  for (double calm = nowMs(); (box.waits() || frame.waits()) && go(); waitMs(0.5)) { const double q = nowMs(); const int k = ask(); if (k < 0) return; if (!k || nowMs() - q > 1) calm = nowMs(); else if (nowMs() - calm > 600) { if (box.waits()) never.insert(c); if (frame.waits()) never.insert(std::wstring(c) + L"^"); return; } }  /* it has nothing to do and still does not paint: this kind never does */
 }
 // The same before the mouse is pressed on a window that has a queue of its own. In the same one everything stays in order.
 inline void landedBefore(POINT p) { HWND h; { std::lock_guard<std::mutex> l(g_dueM); h = g_due.h; } if (!h) return; HWND at = WindowFromPoint(p); if (!at || GetWindowThreadProcessId(at, nullptr) != GetWindowThreadProcessId(h, nullptr)) landed(); }

@@ -150,19 +150,21 @@ class Hands {
     const all = box && e && !e.tb ? { box: box.map(Math.round) } : {};
     try { return await this.req({ op: 'click', ...m, ...all }); } catch (x) {
       const h = /^hidden: ?(.*)$/.exec(x.message), c = /^covered: ?(.*)$/.exec(x.message); if (!h && !c) throw x; this.dirty = true; if (c) throw this.inFront(c[1]);
-      const n = once || !e.n ? null : await this.uncover(e, hwnd); if (n) return this.press({ ...m, x: n.x, y: n.y, ...(n.tops ? { tops: n.tops } : {}) }, n.box, e, hwnd, true);
+      const n = once || !e.n ? null : await this.uncover(e, hwnd); if (n) this.onCursor({ x: n.x, y: n.y, ms: 110, click: true }); if (n) return this.press({ ...m, x: n.x, y: n.y, ...(n.tops ? { tops: n.tops } : {}) }, n.box, e, hwnd, true);
       throw Object.assign(new Error(`${e.n ? `“${cut(e.n)}”` : 'that'} is ${h[1] ? `hidden behind ${/^the /.test(h[1]) ? h[1] : `“${cut(h[1])}”`}` : 'outside the screen'}, so nothing was clicked`), { known: true });
     }
   }
   // Nothing of it can be seen: its window reaches behind the taskbar or out of the screen. A person would pull the window up, and so does this. Then the thing is looked for again, until it stands still.
   async uncover(e, hwnd) {
-    const r = await this.link.request({ op: 'win', what: 'fit', ...(hwnd ? { hwnd } : {}) }, 2500).catch(() => null); if (!r || !r.ok) return null; let was = '', t = performance.now(); const end = t + 4000;
+    const r = await this.link.request({ op: 'win', what: 'fit', ...(hwnd ? { hwnd } : {}) }, 5000).catch(() => null); if (!r || !r.ok) return null; let was = '', t = performance.now(), no = 0; const end = t + 4500;
     while (this.alive && performance.now() < end) {
-      await sleep(50); const u = await this.scan(), l = u && u.ok && (!hwnd || u.hwnd === hwnd) ? u.els.filter((x) => x.n === e.n && x.r === e.r && !x.tb) : [], s = l.map((x) => `${x.x},${x.y},${x.w},${x.h}`).join(' '); if (s !== was) { was = s; t = performance.now(); continue; } if (!l.length || performance.now() - t < (u.lazy ? 620 : 120)) continue;
-      const far = (x) => Math.hypot(x.x - e.x, x.y - e.y); return { ...whole(l.reduce((a, b) => (far(b) < far(a) ? b : a))), tops: u.tops };
+      await sleep(50); const t0 = performance.now(), u = await this.scan(), l = u && u.ok && (!hwnd || u.hwnd === hwnd) ? u.els.filter((x) => x.n === e.n && x.r === e.r && !x.tb) : [], s = l.map((x) => `${x.x},${x.y},${x.w},${x.h}`).join(' '); if (s !== was) { was = s; t = performance.now(); continue; } if (!l.length || t0 - t < (u.lazy ? 620 : 120)) continue;
+      const far = (x) => Math.hypot(x.x - e.x, x.y - e.y), p = whole(l.reduce((a, b) => (far(b) < far(a) ? b : a))); if (u.lazy && ++no < 9 && !(await this.isAt(p, e))) continue; return { ...p, tops: u.tops };
     }
     return null;
   }
+  // Is it really at this place? The list of a web page can be behind, but the page itself can be asked about one point. Its first answer may still come from the list, so it is asked twice.
+  async isAt(p, e) { let r = null; for (let k = 0; k < 2; k++) { if (k) await sleep(90); r = await this.link.request({ op: 'at', x: p.x, y: p.y }, 900).catch(() => null); } const a = norm((r && r.ok && r.n) || ''), b = norm(e.n); return !a || a.includes(b) || b.includes(a); }
   missing(at) { return Object.assign(new Error(at.name ? `nothing on the screen is clearly called "${at.name}"; use its number from the list, or x,y` : 'there is no thing number ' + at.el), { known: true }); }
   // In a chat, Enter sends: a new line inside a message has to be Shift+Enter, and sending is a separate step that is checked.
   // A program that has just been opened may not take any text yet: `ready` waits for that. `unseen`: it was opened by the same request, so nobody has seen what is in it. Notepad brings back old notes, and new text gets a page of its own then.
