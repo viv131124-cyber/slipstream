@@ -109,6 +109,11 @@ inline HWND inTheWay(int n, POINT p, HWND& meant) {
   if (here(t.front)) { if (belongs(now, t.front)) return nullptr; if (!own) for (HWND h : t.v) { if (h == t.front) break; if (h == now) return nullptr; } meant = t.front; return now; }  // what was above it before may stay: the taskbar, or a small window that is always on top
   if (!own) { for (HWND h : t.v) if (h == now || (pidOf(h) == pidOf(now) && !isAppWindow(now))) return nullptr; } for (HWND h : t.v) if (!isOwn(h) && isAppWindow(h) && here(h)) { meant = h; break; } return now;
 }
+// Does another window lie over this one at this place? Then what is in it there cannot be seen. Its own menus and our drawings do not count.
+inline bool overIt(HWND h, POINT p) {
+  if (!IsWindow(h) || !IsWindowVisible(h) || IsIconic(h)) return true; HWND now = WindowFromPoint(p); if (now) now = GetAncestor(now, GA_ROOT); if (!now) return true;
+  return now != h && !belongs(now, h) && !(isOwn(now) && (GetWindowLongW(now, GWL_EXSTYLE) & WS_EX_TOPMOST));
+}
 // Clears the way for a click. Says what is in it if that did not work.
 inline std::string clearWay(int n, POINT p) {
   HWND meant, over = inTheWay(n, p, meant); if (!over) return ""; if (meant && toFront(meant)) for (int k = 0; k < 30 && (over = inTheWay(n, p, meant)) && !stopped(); k++) waitMs(5); if (stopped()) return "cancelled"; return over ? "covered: " + describe(over).title : "";

@@ -122,7 +122,7 @@ async function refocus() { if (!engine || engine.mode !== 'text' || !store.s.kee
 ipcMain.on('page', async (e, t, d) => {
   if (process.env.SLIP_LOG && t !== 'boxes') log('page:', t, JSON.stringify(d === undefined ? '' : d).slice(0, 120));
   if (t === 'ready') return; if (t === 'boxes') { boxes = d; owns(); return; } if (t === 'moved') return store.set('pos', d); if (t === 'mic') { log('microphone:', d.ok ? 'on, ' + d.name : d.why); micState = d; if (d.ok) hearing.opened(); else hearing.closed(); if (!d.ok) ui('bubble', { id: 'note', text: d.why, whole: true, brief: true }); return tell(); } if (t === 'want-line') return sendLine(); if (t === 'begin') return begin(d); if (t === 'open') { if (/^https:\/\//.test(String(d))) shell.openExternal(String(d)); return; } if (!engine) return;
-  if (t === 'stop') { if (!engine.stopTask('button')) engine.end(); } else if (t === 'escape') engine.end(); else if (t === 'mode') begin(d); else if (t === 'answer') engine.answer(d); else if (t === 'typing') engine.typing(d); else if (t === 'want-focus') takeBar(); else if (t === 'submit') { submitT = performance.now(); backN++; await giveBack(); engine.submit(d); }
+  if (t === 'stop') { if (!engine.stopTask('button')) engine.end(); } else if (t === 'escape') engine.end(); else if (t === 'mode') begin(d); else if (t === 'answer') engine.answer(d); else if (t === 'typing') engine.typing(d); else if (t === 'closed') engine.untie(d); else if (t === 'want-focus') takeBar(); else if (t === 'submit') { submitT = performance.now(); backN++; await giveBack(); engine.submit(d); }
 });
 ipcMain.handle('ask', async (_e, t, d) => {
   if (mover) return mover.ask(t);

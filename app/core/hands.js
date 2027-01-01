@@ -78,7 +78,7 @@ class Hands {
   // The list, asked for again when it had to be made too early: they have scrolled once more, or things have moved while it was being made.
   // `stiff`: a window in whose list nothing ever moves (a map, a PDF) is not waited for a third time.
   async asked() {
-    const get = () => { this.begun = true; return this.link.request({ op: 'ui', max: 220, texts: true }, 6000).catch(() => null); }; let u = null;
+    const get = () => { this.begun = true; return this.link.request({ op: 'ui', max: 220, texts: true }, 6000).then((r) => { if (r && r.ok && r.els) for (const e of r.els) this.genOf.set(e, r.gen); return r; }, () => null); }; let u = null;
     for (let k = 0; k < 4; k++) {
       const s = this.rolled; if (!s) return u || get(); this.begun = false; await s.go; await this.landed(s); const was = s.last; u = await get(); if (this.rolled !== s) continue;
       if (u && u.ok && u.hwnd === s.hwnd && performance.now() - s.t < 2500 && s.marks.length && (await this.places(s)) !== was) continue;
@@ -149,9 +149,9 @@ class Hands {
   async press(m, box, e, hwnd, once) {
     const all = box && e && !e.tb ? { box: box.map(Math.round) } : {};
     try { return await this.req({ op: 'click', ...m, ...all }); } catch (x) {
-      const h = /^hidden: ?(.*)$/.exec(x.message), c = /^covered: ?(.*)$/.exec(x.message); if (!h && !c) throw x; this.dirty = true; if (c) throw this.inFront(c[1]);
+      const h = /^hidden: ?(.*)$/.exec(x.message), c = /^covered: ?(.*)$/.exec(x.message); if (!h && !c) throw x; this.dirty = true; if (c) throw Object.assign(this.inFront(c[1]), { about: e });
       const n = once || !e.n ? null : await this.uncover(e, hwnd); if (n) this.onCursor({ x: n.x, y: n.y, ms: 110, click: true }); if (n) return this.press({ ...m, x: n.x, y: n.y, ...(n.tops ? { tops: n.tops } : {}) }, n.box, e, hwnd, true);
-      throw Object.assign(new Error(`${e.n ? `“${cut(e.n)}”` : 'that'} is ${h[1] ? `hidden behind ${/^the /.test(h[1]) ? h[1] : `“${cut(h[1])}”`}` : 'outside the screen'}, so nothing was clicked`), { known: true });
+      throw Object.assign(new Error(`${e.n ? `“${cut(e.n)}”` : 'that'} is ${h[1] ? `hidden behind ${/^the /.test(h[1]) ? h[1] : `“${cut(h[1])}”`}` : 'outside the screen'}, so nothing was clicked`), { known: true, about: e });
     }
   }
   // Nothing of it can be seen: its window reaches behind the taskbar or out of the screen. A person would pull the window up, and so does this. Then the thing is looked for again, until it stands still.
@@ -165,6 +165,20 @@ class Hands {
   }
   // Is it really at this place? The list of a web page can be behind, but the page itself can be asked about one point. Its first answer may still come from the list, so it is asked twice.
   async isAt(p, e) { let r = null; for (let k = 0; k < 2; k++) { if (k) await sleep(90); r = await this.link.request({ op: 'at', x: p.x, y: p.y }, 900).catch(() => null); } const a = norm((r && r.ok && r.n) || ''), b = norm(e.n); return !a || a.includes(b) || b.includes(a); }
+  // --- what words are about: where that is, so that they can be shown beside it. Nothing is done for this: no window is brought to the front and nothing is scrolled.
+  // `at`: a place as the AI gives it, or `e`: a thing. null: it cannot be seen. `tie`: what now() needs to find it again when it moves.
+  async beside(v, at, e = null) {
+    if (at && at.box) return { x: v.ox + at.box[0] * v.k, y: v.oy + at.box[1] * v.k, w: at.box[2] * v.k, h: at.box[3] * v.k }; if (!e && at) e = this.thing(v, at) || (at.name && v.els !== this.els ? this.thing({ ...v, els: this.els }, at) : null);
+    const p = at && Number.isFinite(at.x) ? this.toScreen(v, at) : null; if (!e) return p && { x: p.x, y: p.y, w: 0, h: 0 }; const tie = { e, gen: this.genOf.get(e) || v.gen, hwnd: e.tb ? 0 : v.hwnd, off: p && [p.x - e.x, p.y - e.y] }, b = await Promise.race([this.now(tie), sleep(160)]); return b === null ? null : { ...(b || { x: e.x, y: e.y, w: e.w, h: e.h, ...(p ? { px: p.x, py: p.y } : {}) }), tie };  /* a program that does not answer in time does not hold the words up: until it does, the place in the list has to do */
+  }
+  // Where it is now. null: it is gone, scrolled away, or another window lies over it. undefined: no answer in time, so nobody can say.
+  async now(o, twice) {
+    const w = o.gen ? await this.link.request({ op: 'where', i: o.e.i, gen: o.gen, ...(o.hwnd ? { win: o.hwnd } : {}) }, 600).catch(() => undefined) : null; if (w === undefined) return w;
+    if (!w || !w.ok) { /* drawn again by the page, or too many lists ago: the one of the same name in the newest list */ if (twice || (o.hwnd && this.elsOf !== o.hwnd)) return null; const far = (x) => Math.hypot(x.x - o.e.x, x.y - o.e.y), s = this.els.filter((x) => x !== o.e && x.n === o.e.n && x.r === o.e.r && this.genOf.get(x) && (o.e.n || far(x) < 6)); if (!s.length) return null; o.e = s.reduce((a, x) => (far(x) < far(a) ? x : a)); o.gen = this.genOf.get(o.e); return this.now(o, true); }
+    return w.over || !this.seen(w, o.e) ? null : { x: w.x, y: w.y, w: w.w, h: w.h, ...(o.off ? { px: w.x + o.off[0], py: w.y + o.off[1] } : {}) };
+  }
+  // What lies around it, so that the words do not cover more than they have to.
+  around(b, els) { return els.filter((x) => x.r !== 'document' && x.w > 0 && x.h > 0 && !(x.x <= b.x + 2 && x.y <= b.y + 2 && x.x + x.w >= b.x + b.w - 2 && x.y + x.h >= b.y + b.h - 2)).map((x) => [x.x, x.y, x.w, x.h]); }
   missing(at) { return Object.assign(new Error(at.name ? `nothing on the screen is clearly called "${at.name}"; use its number from the list, or x,y` : 'there is no thing number ' + at.el), { known: true }); }
   // In a chat, Enter sends: a new line inside a message has to be Shift+Enter, and sending is a separate step that is checked.
   // A program that has just been opened may not take any text yet: `ready` waits for that. `unseen`: it was opened by the same request, so nobody has seen what is in it. Notepad brings back old notes, and new text gets a page of its own then.
@@ -269,7 +283,7 @@ class Hands {
     let on = null; const inBox = async () => { for (let k = 0; k < 9; k++) { go(); const u = await this.scan(), lit = u && u.ok ? u.els.filter((e) => e.f) : [], f = on = lit.find((e) => /^(?:field|dropdown)$/.test(e.r)) || lit[0] || null; if (f && (LOOKING.test(`${f.n || ''} ${f.v || ''}`) || (box && f.r === box.r && Math.abs(f.x - box.x) < 60 && Math.abs(f.y - box.y) < 40) || (tried && /^(?:field|dropdown)$/.test(f.r) && !WRITING.test(f.n || '')))) return true; await sleep(40); } return false; };
     let ok = false; if (box) { const q = await this.link.request({ op: 'where', i: box.i, gen: box.gen }, 600).catch(() => null), b = q && q.ok ? q : box, at = { x: Math.round(b.x + Math.min(b.w / 2, 120)), y: Math.round(b.y + b.h / 2) }; await this.arrive(at, true); await this.press({ x: at.x, y: at.y, button: 'left', count: 1, mods: '', back: this.keepPointer, ...(box.tops ? { tops: box.tops } : {}) }, [b.x, b.y, b.w, b.h], box, this.elsOf); if (box.r === 'button') tried = true; ok = await inBox(); }
     if (!ok) { tried = true; await press(p.keys || key('ctrl+f')); ok = await inBox(); if (!ok && (!p.keys || box || (on && WRITING.test(on.n || '')))) fail(`the search box in ${p.name} did not show up`); }  /* some apps do not say what is in them: there the keys have to be trusted */
-    if (a.text) { await press(key('ctrl+a')); await this.proof(a.text, await this.req({ op: 'type', text: a.text }), true); if (p.enter) await press('enter'); } return { ok: true, empty: !a.text };
+    if (a.text) { await press(key('ctrl+a')); await this.proof(a.text, await this.req({ op: 'type', text: a.text }), true); if (p.enter) await press('enter'); } return { ok: true, empty: !a.text, about: on || box };
   }
   settle({ quiet = 90, max = 2500, after = 220, cells = 2 } = {}) { return this.link.request({ op: 'settle', quiet, max, after, cells }, max + 2000).catch(() => null); }
   zoom(v, b) { return this.link.request({ op: 'shot', w: 1100, h: 800, q: 0.8, crop: b.map((n) => Math.round(n * v.k)) }).then((r) => (r.ok ? r.img : null)); }

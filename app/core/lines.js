@@ -22,6 +22,9 @@ function target(r, loose) {
 }
 const at = (s) => { const t = s && target(s); return t && !t.rest.trim() ? t.a : null; };
 const box = (s) => { const m = (s || '').trim().match(/^[[(]?\s*(\d{1,4})[\s,]+(\d{1,4})[\s,]+(\d{1,4})[\s,]+(\d{1,4})\s*[\])]?$/); return m ? m.slice(1).map(Number) : null; };
+// Words can say what they are about: "say @14 It is full", "say @640,360 …", "say @100,80,60,40 …", "say @"Total" …". Only with the @ or in square brackets, so that "14 people" stays what it is.
+const ABOUT = /^\s*(?:@\s*(?:[[(]\s*)?(\d{1,4}(?:\s*,\s*\d{1,4}){0,3})\s*[\])]?|\[\s*(\d{1,4}(?:\s*,\s*\d{1,4}){0,3})\s*\]|@\s*(?:"([^"\n]{1,60})"|“([^”\n]{1,60})”))(?:\s*[:,–—-](?=\s|$))?(?=\s|$)\s*/, MAYBE = /^\s*(?:@\s*(?:[[(]\s*)?[\d\s,]*[\])]?|\[[\d\s,]*\]?|@\s*(?:"[^"\n]{0,60}"?|“[^”\n]{0,60}”?))\s*[:,–—-]?\s*$/;
+function about(s) { const m = s.match(ABOUT); if (!m) return { rest: s }; const n = (m[1] || m[2] || '').split(',').filter((x) => x.trim()).map(Number), name = (m[3] || m[4] || '').trim(), at = name ? { name } : { 1: { el: n[0] }, 2: { x: n[0], y: n[1] }, 4: { box: n } }[n.length]; return at ? { at, rest: s.slice(m[0].length) } : { rest: s }; }
 const bare = (s) => { const m = s.trim().match(/^(?:"([^"]*)"|“([^”]*)”)$/); return m ? m[1] ?? m[2] : null; };  // text that is wrapped in one pair of quotes
 const named = (r) => { const s = r.trim(), q = bare(s); const n = (q ?? s.replace(/^(?:on\s+)?(?:the\s+)?(?=\S)/i, '').replace(/[.!]+$/, '')).trim(); return n && n.length <= 60 && /[\p{L}\p{N}]/u.test(n) ? { name: n } : null; };
 // A sentence about what it is doing, not an action: "Open the menu first."
@@ -54,9 +57,9 @@ function action(v, r, raw, s) {
     case 'wait': return { op: 'wait', ms: Math.min(10000, Math.round((parseFloat(r.replace(/^for\s+/i, '')) || 0.5) * (/\bms|milli/i.test(r) || /\d\s*ms/i.test(r) || parseFloat(r) > 30 ? 1 : 1000))) };
     case 'zoom': a = box(r); return a ? { op: 'zoom', box: a } : bad('zoom needs x,y,width,height');
     case 'look': return /^(?:again|at (?:it|the (?:screen|result|page)))?\W*$/i.test(r) ? { op: 'look' } : { op: 'aside', text: s };
-    case 'done': w = raw.trim().match(/^(?:[.:!–—-]+\s*)(\S[\s\S]*)$|^(\p{Lu}[\s\S]*)$/u); return { op: 'done', text: w ? (w[1] || w[2]).trim() : '' };
-    case 'say': return { op: 'say', text: unesc(bare(raw) ?? raw) };
-    case 'ask': return raw.trim() ? { op: 'ask', text: bare(raw) ?? raw.trim() } : bad('ask what?');
+    case 'done': t = about(raw); w = t.at ? [0, t.rest] : raw.trim().match(/^(?:[.:!–—-]+\s*)(\S[\s\S]*)$|^(\p{Lu}[\s\S]*)$/u); return { op: 'done', text: w ? (w[1] || w[2] || '').trim() : '', ...(t.at ? { at: t.at } : {}) };
+    case 'say': t = about(raw); return { op: 'say', text: unesc(bare(t.rest) ?? t.rest), ...(t.at ? { at: t.at } : {}) };
+    case 'ask': t = about(raw); return t.rest.trim() ? { op: 'ask', text: bare(t.rest) ?? t.rest.trim(), ...(t.at ? { at: t.at } : {}) } : bad('ask what?');
     case 'confirm': return { op: 'confirm', text: raw.trim().replace(/^to\s+/i, '') };
     case 'title': return { op: 'title', text: (bare(raw) ?? raw).trim().replace(/[."]+$/, '').slice(0, 42) };
     case 'point': case 'circle': case 'tick': case 'cross': case 'note': { w = raw.trim().match(/^[[(]?(\d{1,4}\s*,\s*\d{1,4}\s*,\s*\d{1,4}\s*,\s*\d{1,4})[\])]?(?:\s+([\s\S]*))?$/); if (w && v === 'circle') return { op: 'draw', kind: v, at: { box: box(w[1]) }, text: w[2] || '' }; t = target(raw); if (!t || (v === 'note' && !t.rest.trim())) return bad(v + ' needs a place' + (v === 'note' ? ' and text' : '')); const x = t.rest.replace(/^\s*[:–—-]\s+|^:/, '').trim(); return { op: 'draw', kind: v, at: t.a, text: unesc(bare(x) ?? x) }; }
@@ -82,17 +85,17 @@ class LineReader {
       const i = this.buf.indexOf('\n'); if (i < 0) return; const line = this.buf.slice(0, i); this.buf = this.buf.slice(i + 1); this.line(line);
     }
   }
-  begin(op, wrap = '') { this.endSaid(); this.tail = null; this.many = false; this.blanks = 0; if (op === 'say') this.spoke = true; else this.acts++; this.live = { op, id: ++this.n, text: '', wrap, held: '', whole: null }; this.out({ op, id: this.live.id, start: true }); }
+  begin(op, wrap = '') { this.endSaid(); this.tail = null; this.many = false; this.blanks = 0; if (op === 'say') this.spoke = true; else this.acts++; this.live = { op, id: ++this.n, text: '', wrap, held: '', whole: null, free: op !== 'say' }; this.out({ op, id: this.live.id, start: true }); }
   // `s`: what has arrived of the text; `last`: the line is complete. An unfinished "\", a closing "`" and text in quotation marks wait until it is clear what they are.
   stream(s, last) {
-    const l = this.live; s = l.held + s; l.held = ''; if (l.whole === null && s.trim()) l.whole = /^\s*["“]/.test(s); else if (l.whole === null) { if (!last) { l.held = s; return; } l.whole = false; } if (l.whole && !last) { l.held = s; return; }
+    const l = this.live; s = l.held + s; l.held = ''; if (!l.free) { if (!last && (!s.trim() || MAYBE.test(s))) { l.held = s; return; } const p = about(s); l.free = true; if (p.at) { l.at = p.at; s = p.rest; } }  /* what the words are about comes first */ if (l.whole === null && s.trim()) l.whole = /^\s*["“]/.test(s); else if (l.whole === null) { if (!last) { l.held = s; return; } l.whole = false; } if (l.whole && !last) { l.held = s; return; }
     if (last) { s = s.replace(/\r$/, ''); if (l.wrap && s.endsWith(l.wrap)) s = s.slice(0, -l.wrap.length); if (l.whole && !(l.op === 'type' && this.quotes)) s = bare(s) ?? s; } else { const w = l.wrap && s.match(/[`*]+$/), b = s.match(/\\+$/), k = w ? w.index : b && b[0].length % 2 ? s.length - 1 : -1; if (k >= 0) { l.held = s.slice(k); s = s.slice(0, k); } }
     if (s) this.more(unesc(s)); if (!last) return; this.live = null; this.tail = l.op; this.blanks = 0; if (l.op === 'say') this.said = l; else this.end_(l);
   }
-  more(t) { const l = this.live || this.said; l.text += t; this.out({ op: l.op, id: l.id, more: t }); }
-  end_(l) { this.out({ op: l.op, id: l.id, end: true, text: l.text.replace(/\s+$/, '') }); }
+  more(t) { const l = this.live || this.said; l.text += t; this.out({ op: l.op, id: l.id, more: t, ...(l.at ? { at: l.at } : {}) }); }
+  end_(l) { this.out({ op: l.op, id: l.id, end: true, text: l.text.replace(/\s+$/, ''), ...(l.at ? { at: l.at } : {}) }); }
   endSaid() { const l = this.said; this.said = null; if (l) this.end_(l); }
-  whole(op, text) { this.begin(op); this.more(text); const l = this.live; this.live = null; this.end_(l); }
+  whole(op, text, at) { this.begin(op); if (at) this.live.at = at; this.more(text); const l = this.live; this.live = null; this.end_(l); }
   line(raw) {
     const l = raw.replace(/\r$/, ''); if (!l.trim()) { if (this.tail) this.blanks++; return; }
     /* thoughts written out loud are nobody's business, and a line that is only a tag says nothing */
@@ -103,7 +106,7 @@ class LineReader {
     for (const a of list) this.emit(a);
   }
   emit(a) {
-    if (a.op === 'aside') { this.asides.push(a.text); return; } this.endSaid(); this.tail = null; this.many = false; this.blanks = 0; if (a.op === 'type' || a.op === 'say') return this.whole(a.op, a.text);
+    if (a.op === 'aside') { this.asides.push(a.text); return; } this.endSaid(); this.tail = null; this.many = false; this.blanks = 0; if (a.op === 'type' || a.op === 'say') return this.whole(a.op, a.text, a.at);
     if (a.op === 'done' && !a.text) { this.answer(); if (!this.acts && !this.spoke && !this.over) { this.late = a; this.over = true; return; } } if (/^(?:ask|done|draw)$/.test(a.op) && (a.op !== 'done' || a.text)) this.spoke = true; if (!/^(?:title|style|clear|done|look|ask|draw|hard)$/.test(a.op)) this.acts++; a.id = ++this.n; this.out(a); if (/^(?:done|look|hard)$/.test(a.op)) this.over = true;
   }
   // It answered in plain sentences and did nothing else: those sentences are the answer.

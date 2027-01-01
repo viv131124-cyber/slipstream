@@ -98,7 +98,7 @@ static void uiRun(Json& j) {
   if (op == "ui") {
     double t0 = nowMs(); const Win f = frontWindow(); const int tops = noteTops(f); const bool web = webInside(f.pid); if (web && !g_empty.count(f.pid)) { g_empty[f.pid] = 0; wake(f.pid, false); } auto& v = g_names.scan(f, j["texts"].yes(), (size_t)std::max(10, std::min(800, j["max"].i(260)))); if (web) { int& n = g_empty[f.pid]; if (g_names.filled) n = 0; else if (++n == 4 || n % 40 == 0) wake(f.pid, true); }
     std::string a = "["; for (size_t i = 0; i < v.size(); i++) { if (i) a += ','; a += elemJson(v[i]); } a += "]"; W w; w.k("ok").v(true).k("gen").v(g_names.gen).k("tops").v(tops).k("ms").v(nowMs() - t0).k("asked").v(g_names.seenN); if (f.id) front(w, f); w.k("els").raw(a); reply(id, w);
-  } else if (op == "where") { RECT r; if (g_names.where(j["gen"].i(0), j["i"].i(), r)) { W w; w.k("ok").v(true).k("x").v(r.left).k("y").v(r.top).k("w").v(r.right - r.left).k("h").v(r.bottom - r.top); reply(id, w); } else fail(id, "it is no longer there"); }
+  } else if (op == "where") { RECT r; if (g_names.where(j["gen"].i(0), j["i"].i(), r)) { W w; w.k("ok").v(true).k("x").v(r.left).k("y").v(r.top).k("w").v(r.right - r.left).k("h").v(r.bottom - r.top); if (j.has("win")) w.k("over").v(overIt((uint32_t)j["win"].num(), POINT{(r.left + r.right) / 2, (r.top + r.bottom) / 2})); reply(id, w); } else fail(id, "it is no longer there"); }
   else if (op == "selection") { W w; w.k("ok").v(true).k("text").v(Focus::selection(j["all"].yes())); reply(id, w); }
 }
 

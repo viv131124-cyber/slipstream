@@ -135,6 +135,11 @@ inline bool inTheWay(int n, POINT p, Win& now, uint32_t& meant, pid_t& whose) {
   for (auto& x : t.v) if (x.id == w->id) { /* it was there already: but was it in front of what they saw? */ const Win* then = first(); if (!then || then->id == w->id) return false; bool still = false; for (auto& y : v) if (y.id == then->id && inside(y.r, p)) still = true; if (!still) return false; now = *w; meant = then->id; whose = then->pid; return true; }
   if (w->pid == t.pid && (w->layer != 0 || w->title.empty())) return false;  /* its own menu, list or small window */ if (w->pid == g_us) { now = *w; } now = *w; meant = t.front; whose = t.pid; const Win* then = first(); if (then && then->pid != t.pid && then->layer == 0) { meant = then->id; whose = then->pid; } return true;
 }
+// Does another window lie over this one at this place? Then what is in it there cannot be seen. Its own menus and small windows and our drawings do not count (a program that fills the screen has its bar in a window of its own).
+inline bool overIt(uint32_t id, POINT p) {
+  const auto v = rawWindows(); const Win *w = topNow(v, p), *m = nullptr; for (auto& x : v) if (x.id == id) m = &x; if (!m) return true;
+  return w && w->id != id && !drawing(*w) && !(w->pid == m->pid && (w->layer != 0 || w->title.empty()));
+}
 // Clears the way for a click. Says what is in it if that did not work.
 inline std::string clearWay(int n, POINT p) {
   Win over; uint32_t meant; pid_t whose; if (!inTheWay(n, p, over, meant, whose)) return ""; if (meant && toFront(meant, whose)) for (int k = 0; k < 40 && !stopped(); k++) { if (!inTheWay(n, p, over, meant, whose)) return ""; waitMs(6); } if (stopped()) return "cancelled"; return "covered: " + (over.title.empty() ? tidyName(over.exe) : over.title);
