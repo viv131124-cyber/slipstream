@@ -7,7 +7,6 @@
 inline std::mutex g_boxM; inline std::vector<RECT> g_boxes;  // the parts of our own drawing that can be pressed
 inline bool overUs(POINT p) { std::lock_guard<std::mutex> l(g_boxM); for (auto& b : g_boxes) if (PtInRect(&b, p)) return true; return false; }
 
-inline std::atomic<double> g_lastUser{0};
 inline void noteFront(HWND h);
 
 struct Hooks {
@@ -18,7 +17,7 @@ struct Hooks {
 
   static bool aside(DWORD k) { return (k >= VK_VOLUME_MUTE && k <= VK_MEDIA_PLAY_PAUSE) || k == VK_SNAPSHOT || k == 0xFF || k == VK_CAPITAL || k == VK_NUMLOCK; }  // volume, media, screenshots, brightness: nobody wants to stop the work with those
   static void user(const char* kind) {
-    double t = nowMs(); g_lastUser = t; if (!g_agentBusy) return; stopAll(); g_agentBusy = false;  // stop at once, here, without waiting for the app
+    double t = nowMs(); g_lastUser = t; if (*kind == 'k' || *kind == 'c') g_lastHit = t; if (!g_agentBusy) return; stopAll(); g_agentBusy = false;  // stop at once, here, without waiting for the app
     g_out.json(W().k("ev").v("user").k("kind").v(kind).done());
   }
   static LRESULT CALLBACK mouse(int c, WPARAM w, LPARAM l) {

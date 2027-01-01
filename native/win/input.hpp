@@ -43,25 +43,37 @@ inline bool keyOf(std::string k, Key& out) {
 }
 inline void sendKey(Key k, bool up) { INPUT i{}; i.type = INPUT_KEYBOARD; i.ki.wVk = k.vk; i.ki.wScan = (WORD)MapVirtualKeyW(k.vk, MAPVK_VK_TO_VSC); i.ki.dwFlags = (k.ext ? KEYEVENTF_EXTENDEDKEY : 0) | (up ? KEYEVENTF_KEYUP : 0); i.ki.dwExtraInfo = SLIP_MAGIC; SendInput(1, &i, sizeof i); }
 
-// Keys and letters wait in a queue that belongs to the window they are for. When the keyboard goes to another window, Windows throws away what that one has not looked at yet: a slow program would lose most of a text.
-// So before the keyboard goes anywhere else, the window gets the time to take what was sent to it. Two signs say that it has:
+// Keys and letters wait in a queue that belongs to the window they are for. What that window only looks at after the keyboard has gone to another one is lost, or even ends up there: a slow program would lose a part of a text.
+// So before the keyboard goes anywhere else, the window gets the time to take what was sent to it. Three signs say that it has:
 // - It answers a question (WM_NULL) when it looks for its next message, and takes at most one of those that wait each time. Some programs look several times for each one, so this is only the least that has to be waited for.
-// - It is asked to paint one point again. Windows only passes that on when nothing else waits for the program, neither keys nor letters. So once the point has been painted, everything that was sent before has been taken.
-struct Due { HWND h = nullptr; int n = 0; double t = 0; };
-inline std::mutex g_dueM; inline Due g_due;
-inline void owes(HWND h, int n) { if (!h || n <= 0) return; std::lock_guard<std::mutex> l(g_dueM); const double t = nowMs(); g_due = {h, (g_due.h == h && t - g_due.t < 5000 ? g_due.n : 0) + n, t}; }
+// - It is asked to paint one point again. Windows only passes that on when nothing else waits for the program, neither keys nor letters. Programs that paint in their own way (Firefox, apps from the Store) do not keep to that.
+// - The end of the text stands in front of the cursor. That is certain, but not every box can be read, and some make something else of a text.
+// It is waited for as long as the program is alive. `end`: what was typed last, without keys in between. It is kept for these few seconds only.
+struct Due { HWND h = nullptr; int n = 0; double t = 0; std::wstring end; };
+inline std::mutex g_dueM; inline Due g_due; inline std::function<bool(int, std::string&)> g_reads;  /* the last letters before the cursor, set by main.cpp */
+inline void owes(HWND h, int n, const std::wstring* t = nullptr) {
+  if (!h || n <= 0) return; std::lock_guard<std::mutex> l(g_dueM); const double now = nowMs(); if (g_due.h != h || now - g_due.t > 5000) g_due = Due{}; g_due.h = h; g_due.n += n; g_due.t = now; if (!t) { g_due.end.clear(); return; }
+  const size_t k = t->find_last_of(L"\n\t"); if (k == std::wstring::npos) g_due.end += *t; else g_due.end = t->substr(k + 1); if (g_due.end.size() > 300) g_due.end.erase(0, g_due.end.size() - 300);
+}
 struct Point {
   HWND h = nullptr; POINT p{}; HRGN g = nullptr;
   explicit Point(HWND w) { RECT c; if (!w || !IsWindowVisible(w) || !GetClientRect(w, &c) || c.right < 2 || c.bottom < 2) return; p = {c.right - 1, c.bottom - 1}; const RECT r{p.x, p.y, p.x + 1, p.y + 1}; if (RedrawWindow(w, &r, nullptr, RDW_INVALIDATE) && (g = CreateRectRgn(0, 0, 0, 0))) h = w; }
   ~Point() { if (g) DeleteObject(g); } Point(const Point&) = delete; Point& operator=(const Point&) = delete;
   bool waits() const { return h && GetUpdateRgn(h, g, FALSE) > NULLREGION && PtInRegion(g, p.x, p.y); }
 };
-inline void landed(double most = 3000) {
-  Due d; { std::lock_guard<std::mutex> l(g_dueM); d = g_due; g_due = Due{}; } if (!d.h || nowMs() - d.t > 5000) return; const bool was = stopped(); const double t = nowMs(); auto go = [&] { return nowMs() - t < most && (was || !stopped()); };
-  auto ask = [&] { DWORD_PTR r; SetLastError(0); return SendMessageTimeoutW(d.h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 40, &r) ? 1 : GetLastError() == ERROR_TIMEOUT ? 0 : -1; };
+// Spaces, capitals and curly quotes do not count: programs change these by themselves.
+inline std::wstring bare(const std::wstring& s) { std::wstring o; for (wchar_t c : s) { if (c <= 32 || c == 0xA0 || c == 0x200B || c == 0xFEFF || c == 0xFFFC) continue; o += c == 0x2018 || c == 0x2019 ? L'\'' : c == 0x201C || c == 0x201D ? L'"' : c; } if (!o.empty()) CharLowerBuffW(o.data(), (DWORD)o.size()); return o; }
+inline void landed(double most = 7000) {
+  Due d; { std::lock_guard<std::mutex> l(g_dueM); d = g_due; g_due = Due{}; } if (!d.h || nowMs() - d.t > 5000) return; const bool was = stopped(); const double t = nowMs(); double alive = t; auto go = [&] { const double n = nowMs(); return n - t < most && n - alive < 3000 && (was || !stopped()); };
+  double took = 0; auto ask = [&] { DWORD_PTR r; SetLastError(0); const double a = nowMs(); const bool y = SendMessageTimeoutW(d.h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 40, &r); took = nowMs() - a; if (y) { alive = nowMs(); return 1; } return GetLastError() == ERROR_TIMEOUT ? 0 : -1; };
   static std::set<std::wstring> never; wchar_t c[96] = L""; GetClassNameW(d.h, c, 96); const HWND r = GetAncestor(d.h, GA_ROOT); const Point box(never.count(c) ? nullptr : d.h), frame(r != d.h && !never.count(std::wstring(c) + L"^") ? r : nullptr);  /* the box may paint itself in the middle of it, the window around it does not */
   for (int i = 0; i < d.n && go();) { const int k = ask(); if (k < 0) return; if (k) i++; else waitMs(2); }
-  for (double calm = nowMs(); (box.waits() || frame.waits()) && go(); waitMs(0.5)) { const double q = nowMs(); const int k = ask(); if (k < 0) return; if (!k || nowMs() - q > 1) calm = nowMs(); else if (nowMs() - calm > 600) { if (box.waits()) never.insert(c); if (frame.waits()) never.insert(std::wstring(c) + L"^"); return; } }  /* it has nothing to do and still does not paint: this kind never does */
+  for (double calm = nowMs(); (box.waits() || frame.waits()) && go(); waitMs(0.5)) { const int k = ask(); if (k < 0) return; if (!k || took > 1) calm = nowMs(); else if (nowMs() - calm > 600) { if (box.waits()) never.insert(c); if (frame.waits()) never.insert(std::wstring(c) + L"^"); break; } }  /* it has nothing to do and still does not paint: this kind never does */
+  const std::wstring all = bare(d.end), last = all.size() > 12 ? all.substr(all.size() - 12) : all, &want = all.find(last) + last.size() == all.size() ? last : all; if (want.empty() || !g_reads) return; std::string s; std::wstring old; double still = nowMs();
+  while (go()) {
+    const double a = nowMs(); if (g_reads((int)want.size() * 2 + 24, s)) { const std::wstring n = bare(u16(s)); if (n.find(want) != std::wstring::npos) return; if (n != old) { old = n; still = alive = nowMs(); } } else if (nowMs() - a < 400) return;  /* it cannot be read; after a longer time it only had no time to answer */
+    const int k = ask(); if (k < 0) return; if (!k || took > 4) still = nowMs(); if (nowMs() - still > 300) return;  /* it has nothing to do, and the text stays as it is: the program has made something else of it */ waitMs(3);
+  }
 }
 // The same before the mouse is pressed on a window that has a queue of its own. In the same one everything stays in order.
 inline void landedBefore(POINT p) { HWND h; { std::lock_guard<std::mutex> l(g_dueM); h = g_due.h; } if (!h) return; HWND at = WindowFromPoint(p); if (!at || GetWindowThreadProcessId(at, nullptr) != GetWindowThreadProcessId(h, nullptr)) landed(); }
@@ -102,10 +114,10 @@ inline std::string typeAs(const std::string& t, const How& how, const Box& b) {
   auto send = [&](INPUT* i, int n) { for (int k = 0; k < n; k++) i[k].ki.dwExtraInfo = SLIP_MAGIC; SendInput(n, i, sizeof(INPUT)); };
   auto packet = [&](const wchar_t* c, int n) { INPUT i[4]{}; for (int k = 0; k < n; k++) for (int u = 0; u < 2; u++) { INPUT& x = i[k * 2 + u]; x.type = INPUT_KEYBOARD; x.ki.wScan = c[k]; x.ki.dwFlags = KEYEVENTF_UNICODE | (u ? KEYEVENTF_KEYUP : 0); } send(i, n * 2); };
   auto real = [&](wchar_t c) { SHORT s = VkKeyScanExW(c, b.keys); if (s == -1 || (s & 0x600) || (MapVirtualKeyExW(s & 0xFF, MAPVK_VK_TO_CHAR, b.keys) & 0x80000000)) return false; INPUT i[4]{}; int n = 0; auto add = [&](WORD vk, bool up) { INPUT& x = i[n++]; x.type = INPUT_KEYBOARD; x.ki.wVk = vk; x.ki.wScan = (WORD)MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, b.keys); x.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0; }; if (s & 0x100) add(VK_LSHIFT, false); add(s & 0xFF, false); add(s & 0xFF, true); if (s & 0x100) add(VK_LSHIFT, true); send(i, n); return true; };
-  struct Owes { HWND h; int n = 0; ~Owes() { owes(h, n); } } o{b.h}; Stay stay; for (size_t i = 0; i < w.size(); i++) {
+  struct Owes { HWND h; const std::wstring& w; int n = 0; size_t to = 0; ~Owes() { const std::wstring t = w.substr(0, to); owes(h, n, &t); } } o{b.h, w}; Stay stay; for (size_t i = 0; i < w.size(); i++) {
     o.n += 3; if (stopped()) return "cancelled"; if (stay.gone()) return ELSEWHERE; wchar_t c = w[i]; int n = c >= 0xD800 && c < 0xDC00 && i + 1 < w.size() ? 2 : 1;
     if (c == L'\n' || c == L'\t') { Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); } else if (how.way == "char") for (int k = 0; k < n; k++) PostMessageW(b.h, WM_CHAR, w[i + k], 1); else if (how.way != "keys" || !real(c)) packet(&w[i], n);
-    if (n == 2) i++; if (how.gap > 0) waitMs(how.gap); if (how.rounds > 0) rounds(b.h, how.rounds);
+    if (n == 2) i++; o.to = i + 1; if (how.gap > 0) waitMs(how.gap); if (how.rounds > 0) rounds(b.h, how.rounds);
   }
   return "";
 }
@@ -119,9 +131,9 @@ inline bool takesBursts(const Box& b) {
 inline std::string typeText(const std::string& t, double cps, const Box& b) {
   if (isNewNotepad(b)) return typeAs(t, How{"replace", cps > 0 ? 1000.0 / cps : 0, 0}, b);
   const bool fast = takesBursts(b); if (!fast || cps > 0) return typeAs(t, How{"packet", cps > 0 ? 1000.0 / cps : 0, fast ? 0 : 3}, b);
-  std::wstring w; for (wchar_t c : u16(t)) if (c != L'\r') w += c; std::vector<INPUT> in; struct Owes { HWND h; int n = 0; ~Owes() { owes(h, n); } } o{b.h}; auto flush = [&] { if (!in.empty()) SendInput((UINT)in.size(), in.data(), sizeof(INPUT)); in.clear(); }; int n = 0; Stay stay;
+  std::wstring w; for (wchar_t c : u16(t)) if (c != L'\r') w += c; std::vector<INPUT> in; size_t at = 0; struct Owes { HWND h; const std::wstring& w; int n = 0; size_t to = 0; ~Owes() { const std::wstring t = w.substr(0, to); owes(h, n, &t); } } o{b.h, w}; auto flush = [&] { if (!in.empty()) SendInput((UINT)in.size(), in.data(), sizeof(INPUT)); in.clear(); o.to = at; }; int n = 0; Stay stay;
   for (wchar_t c : w) {
-    o.n += 3; if (stopped()) return "cancelled"; if (!n && stay.gone()) return ELSEWHERE; if (c == L'\n' || c == L'\t') { flush(); Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); waitMs(2); continue; }
+    at++; o.n += 3; if (stopped()) return "cancelled"; if (!n && stay.gone()) return ELSEWHERE; if (c == L'\n' || c == L'\t') { flush(); Key k; keyOf(c == L'\n' ? "enter" : "tab", k); sendKey(k, false); sendKey(k, true); waitMs(2); continue; }
     for (int up = 0; up < 2; up++) { INPUT i{}; i.type = INPUT_KEYBOARD; i.ki.wScan = c; i.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0); i.ki.dwExtraInfo = SLIP_MAGIC; in.push_back(i); }
     if (++n >= 12 && !(c >= 0xD800 && c < 0xDC00)) { flush(); n = 0; waitMs(1.5); }
   }

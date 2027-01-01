@@ -79,7 +79,8 @@ inline bool toFront(HWND h) {
 // So that switch stays as it is, Windows is told once that our layer is never the next one, and the keyboard goes straight back to the very window it came from.
 inline void neverNext(HWND h) { if (!IsWindow(h)) return; const LONG_PTR s = GetWindowLongPtrW(h, GWL_EXSTYLE); if (!(s & WS_EX_NOACTIVATE)) SetWindowLongPtrW(h, GWL_EXSTYLE, s | WS_EX_NOACTIVATE); }
 inline std::atomic<HWND> g_barFrom{nullptr};
-inline void takeKeyboard(HWND h) { HWND f = GetForegroundWindow(); if (f && !isOwn(f) && !isNobody(f) && !isStart(f)) g_barFrom = f; toFront(h); }
+// A slow program first takes all of what was typed into it, however long that takes: nobody waits for the bar. False: they have pressed something meanwhile, so the keyboard stays where they want it.
+inline bool takeKeyboard(HWND h) { const double t = nowMs(); landed(30000); if (g_lastHit > t) return false; HWND f = GetForegroundWindow(); if (f && !isOwn(f) && !isNobody(f) && !isStart(f)) g_barFrom = f; toFront(h); return true; }
 inline void giveKeyboard(HWND h) {
   HWND b = g_barFrom.exchange(nullptr); if (GetForegroundWindow() != h) return;  // they have gone somewhere else themselves
   if (!b || !IsWindow(b) || !IsWindowVisible(b) || IsIconic(b) || isNobody(b)) b = frontWindow(); if (b || (b = GetShellWindow())) toFront(b);

@@ -109,8 +109,8 @@ async function barKeys() { const tell_ = () => link.request({ op: 'bar', on: tru
 // Windows does not hand the keyboard to every program that asks for it, and Electron does not notice: it says that the bar has it, while the letters go somewhere else.
 // So the helper, which has better ways to ask, brings the bar to the front and looks whether it stays there. On the way the window may lose the keyboard for a moment: that does not count as leaving it.
 let taking = 0; async function takeKeys() {
-  const me = hwnd(overlay), bar = (take) => link.request({ op: 'bar', hwnd: me, take }, take ? 5000 : 1500).catch(() => null)  /* a slow program gets the time to take what was typed into it */, pause = (ms) => new Promise((r) => setTimeout(r, ms)); taking++; let r = null;
-  try { for (let k = 0; k < 4 && focusedBar; k++) { r = await bar(true); if (!focusedBar || overlay.isDestroyed()) return; overlay.focus(); overlay.webContents.focus(); ui('focus'); if (!r || !r.ok) return; await pause(30); r = await bar(false); if (r && r.front) return; } } finally { taking--; }
+  const me = hwnd(overlay), bar = (take) => link.request({ op: 'bar', hwnd: me, take }, take ? 33000 : 1500).catch(() => null)  /* a slow program gets the time to take what was typed into it */, pause = (ms) => new Promise((r) => setTimeout(r, ms)); taking++; let r = null;
+  try { for (let k = 0; k < 4 && focusedBar; k++) { r = await bar(true); if (!focusedBar || overlay.isDestroyed()) return; if (r && r.gone) { focusedBar = false; return; }  /* they have gone on to do something else */ overlay.focus(); overlay.webContents.focus(); ui('focus'); if (!r || !r.ok) return; await pause(30); r = await bar(false); if (r && r.front) return; } } finally { taking--; }
   if (focusedBar && r && r.ok && !r.front) log('the typing bar did not get the keyboard');
 }
 async function takeBar() { const t = performance.now(); if (!BOX && link && helperUp) await link.request({ op: 'front' }, 400).catch(() => {}); if (engine && engine.on_ && engine.mode === 'text' && submitT < t) focusBar(true); }  // the helper notes who had it before

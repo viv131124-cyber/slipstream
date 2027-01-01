@@ -29,6 +29,7 @@
 // Marks every event we inject, so the hooks can tell our own input from the person's.
 static const ULONG_PTR SLIP_MAGIC = 0x534C4950;
 
+inline std::atomic<double> g_lastUser{0}, g_lastHit{0};  // when the person last touched the mouse or the keyboard, and when they last pressed something
 inline double nowMs() {
   static LARGE_INTEGER f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return x; }();
   LARGE_INTEGER c; QueryPerformanceCounter(&c); return c.QuadPart * 1000.0 / f.QuadPart;
