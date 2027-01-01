@@ -1,9 +1,19 @@
 // Text helpers shared by the instant-command layer: clean-up, similarity, numbers.
 const FILL = /^(?:(?:um+|uh+|er+|erm|hmm+|okay|ok|so|now|please|hey|hi|yeah|alright|right so|well|just|actually|slipstream|slip stream|can you|could you|would you|will you|can we|i want you to|i'd like you to|i need you to|go ahead and|let's|lets|and then|then|and)\b[\s,.!?]*)+/i;
+// Its name in front of a command: "Hey Slip, scroll down", also while it is listening anyway. Their own words for it come from the settings.
+const NAME = '(?:(?:(?:hey|hay|hi|hello|ok|okay|yo|wake up)[\\s,]+)?slip ?stream|(?:hey|hay|hi|hello|ok|okay|yo)[\\s,]+slip)'; let CALL = new RegExp(`^\\W*${NAME}\\b[\\s,.!?]*`, 'i');
+const calls = (own = []) => { CALL = new RegExp(`^\\W*(?:${[NAME, ...own.map((o) => `(?:(?:hey|hi|hello|ok|okay|yo)[\\s,]+)?${o.toLowerCase().replace(/[^a-z]+/g, '[^a-z]+')}`)].join('|')})\\b[\\s,.!?]*`, 'i'); };
+// How a command begins.
+const VERB = '(?:open|launch|start|close|type|press|hit|click|double click|right click|tap|scroll|go|search|google|look|write|make|play|pause|turn|set|mute|unmute|select|copy|paste|save|undo|redo|minimize|maximize|minimise|maximise|switch|show|find|draw|send|add|create|delete|move|drag|put|tell|say|explain|help|download|book|order|buy|read|check|fill|change|rename|zoom|refresh|reload|new tab|take)';
+// Said again while it listens, without a hint to the recogniser, "Hey Slip" is often read as "Hey sleep" or "High slim". Alone, or with a command right behind it, that is the name too ("he slid down the hill" is not).
+const LIKE = new RegExp(`^\\W*(?:(?:(?:he|hey|hay|hi|high|hello|ok|okay|yo|wake up)[\\s,]+)?(?:slips?|sleeps?|sip|slit|slick|slim|slid|snip|flip|clip) ?(?:stream|dream)s?|(?:he|hey|hay|hi|high|ok|okay|yo)[\\s,]+(?:slip|sleep|slim|slid|slit|slick|snip))\\b[\\s,.!?]*(?=$|(?:${VERB}|stop|what|where|who|when|why|how|which|can|could|is|are|do|does|please|next|previous|volume|louder|quieter)\\b)`, 'i');
+// Nothing but the name.
+const bare = (s) => { const c = s.replace(CALL, ''); return (c !== s || LIKE.test(s)) && !/[a-z0-9]/i.test(c === s ? s.replace(LIKE, '') : c); };
 const TAIL = /(?:[\s,.!?]*\b(?:please|for me|now|thanks|thank you|real quick|quickly|um+|uh+))+[\s,.!?]*$/i;
 
 const norm = (s) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/(\d)\s*%/g, '$1 percent').replace(/[^a-z0-9'+#.\s-]+/g, ' ').replace(/(^|\s)[.'-]+|[.'-]+(?=\s|$)/g, '$1').replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
-const strip = (s) => { let t = s.trim(); const a = t.replace(FILL, ''); t = a.trim() ? a : t; const b = t.replace(TAIL, ''); return (b.trim() ? b : t).trim(); };
+const uncall = (s) => { const t = s.trim(); let c = t.replace(CALL, ''); if (c === t) c = t.replace(LIKE, ''); return /[a-z0-9]/i.test(c) ? c : t; };
+const strip = (s) => { let t = uncall(s); const a = t.replace(FILL, ''); t = a.trim() ? a : t; const b = t.replace(TAIL, ''); return (b.trim() ? b : t).trim(); };
 const tight = (s) => s.replace(/[^a-z0-9]+/g, '');
 const kept = (f) => { const m = new Map(); return (s) => { let r = m.get(s); if (r === undefined) { r = f(s); if (m.size > 4000) m.clear(); m.set(s, r); } return r; }; };  // the same names are compared again with every reading
 const squash = kept((s) => tight(s).replace(/(.)\1+/g, '$1'));  // the recogniser stutters letters on half-heard words: "cllose", "noteepad"
@@ -28,4 +38,4 @@ function alike(a, b) {
   for (let i = 1; i <= x.length; i++) { const c = [p[0] + cost(x[i - 1])]; for (let j = 1; j <= y.length; j++) { const u = x[i - 1], v = y[j - 1]; c[j] = Math.min(p[j] + cost(u), c[j - 1] + cost(v), p[j - 1] + (u === v ? 0 : u === 'a' || v === 'a' ? 1.2 : NEAR[u + v] ?? 1.2)); } p = c; } return Math.max(0, 1 - p[y.length] / Math.max(x.length, y.length));
 }
 
-module.exports = { norm, strip, tight, squash, dist, sim, number, phon, alike };
+module.exports = { VERB, calls, bare, uncall, norm, strip, tight, squash, dist, sim, number, phon, alike };

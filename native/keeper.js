@@ -1,0 +1,12 @@
+// Makes native/mac/keeper, the small program that keeps the Claude key in the keychain of a Mac (see keeper.mm). This is meant to be done once: a file that differs in a single byte is another program for macOS, and everybody is asked for their Mac password once more.
+// Run on a Mac, with the key for new versions next to the project: node native/keeper.js. It refuses when the file is there already, unless it is called with --again.
+const { execFileSync } = require('child_process'); const fs = require('fs'), os = require('os'), path = require('path'); const { identity, has } = require('./sign'); const at = (...p) => path.join(__dirname, 'mac', ...p), OUT = at('keeper'), ID = 'site.sideways.slipstream.keeper', run = (c, a, o = {}) => execFileSync(c, a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...o });
+// What macOS knows a program by.
+const mark = (f) => { const m = require('child_process').spawnSync('codesign', ['-d', '--verbose=3', f], { encoding: 'utf8' }); return ((m.stderr || '').match(/^CDHash=([0-9a-f]{40})$/m) || [])[1] || ''; };
+module.exports = { OUT, ID, mark };
+if (require.main === module) {
+  if (!has()) throw new Error('the key for new versions is not here'); if (fs.existsSync(OUT) && !process.argv.includes('--again')) throw new Error('native/mac/keeper is there already. A new one makes macOS ask everybody for their password once more. If that is what you want: --again');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slip-keeper-')), sdk = run('xcrun', ['--show-sdk-path']).trim(), whole = fs.existsSync(path.join(sdk, 'System/Library/Frameworks/Foundation.framework/Headers/NSURLSession.h'));
+  try { fs.copyFileSync(at('keeper.mm'), path.join(dir, 'keeper.mm')); run('xcrun', ['clang++', ...(whole ? [] : ['-I', at('standin')]), '-std=c++20', '-fobjc-arc', '-Os', '-DNDEBUG', '-arch', 'arm64', '-mmacosx-version-min=13.0', '-Wall', '-Wl,-dead_strip', '-Wl,-x', 'keeper.mm', '-framework', 'Foundation', '-framework', 'Security', '-o', 'keeper'], { cwd: dir }); identity((who) => run('codesign', ['--force', ...who, '--options', 'runtime', '--identifier', ID, path.join(dir, 'keeper')])); fs.copyFileSync(path.join(dir, 'keeper'), OUT); fs.chmodSync(OUT, 0o755); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  console.log(`made native/mac/keeper, ${(fs.statSync(OUT).size / 1024).toFixed(0)} KB, known to macOS as ${mark(OUT)}`);
+}

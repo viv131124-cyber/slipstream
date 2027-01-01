@@ -21,7 +21,7 @@ function scratch(t) {
   const re = /\b(?:scratch|strike) that\b(?! (?:itch|surface|card|off))[.,!?]*\s*/i; for (let m, n = 0; n < 20 && (m = re.exec(t)); n++) { let head = t.slice(0, m.index).replace(/[\s,]+$/, ''); const tail = t.slice(m.index + m[0].length), body = head.replace(/[.!?]+$/, ''), k = Math.max(body.lastIndexOf('. '), body.lastIndexOf('! '), body.lastIndexOf('? '), body.lastIndexOf('\n')); head = k < 0 ? '' : head.slice(0, k + 1); t = head + (head && tail && !head.endsWith('\n') ? ' ' : '') + (big(m[0]) || k >= 0 || big(t) ? cap(tail) : tail); } return t;
 }
 function tidy(raw) {
-  let t = raw.replace(/\bHelloWorld\b/g, 'Hello World'); const cased = big(raw.trim());
+  let t = raw.replace(/\bHelloWorld\b/g, 'Hello World').replace(/(?<!\b(?:day|night) )\b(to) (day|night|morrow)\b(?! (?:(?:to|and|by) (?:day|night)|trad|trip|dream|drink))/gi, '$1$2'); const cased = big(raw.trim());  /* "How are you to day?" */
   t = t.replace(FILL, (m, c, s, w, p, at) => { if (w.length > 1 && w === w.toUpperCase()) return m; const start = /^$|[.!?\n]\s*$/.test(t.slice(0, at)); if (start) return big(w) ? s + '\u0001' : s; const end = (p.match(/[.!?]/) || [''])[0]; return end || (c && (!p || CLAUSE.test(t.slice(at + m.length))) ? c : ''); });
   t = t.replace(/\u0001[\s,]*(\S?)/g, (m, x) => ' ' + x.toUpperCase()).replace(/ {2,}/g, ' ').replace(/^ /, '');
   t = t.replace(PHRASE, '$1').replace(ONE, '$1').replace(COMMA, '$1'); for (const f of FIX) t = t.replace(f, (m, a, b) => { if (a.toLowerCase() === b.toLowerCase()) return m; const h = a.match(new RegExp(HALF + '$', 'i')), r = h && !new RegExp(HALF + '$', 'i').test(b) ? b + h[0] : b; return big(a) ? cap(r) : r; });

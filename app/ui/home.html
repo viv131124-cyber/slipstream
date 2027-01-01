@@ -16,6 +16,7 @@
     <div class="row" id="r-see" hidden><i></i><div><b>Your screen</b><span></span></div><button class="mini" hidden></button></div>
     <div class="row" id="r-ear"><i></i><div><b>Listening</b><span></span></div></div>
     <div class="row" id="r-mic"><i></i><div><b>Microphone</b><span></span></div><select id="micsel" aria-label="Microphone"></select><button class="mini" hidden></button></div>
+    <div class="row" id="r-wake"><i></i><div><b>Starts when you say its name</b><span></span></div><button id="wakego" class="mini"></button></div>
     <div class="row" id="r-key"><i></i><div><b>Claude</b><span></span></div><button id="keychg" class="mini">Change</button></div>
     <form id="keyform" hidden><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="Claude API key"><button class="mini go">Save</button><p>The key is encrypted and stays on this <u>PC</u>. Get one at <a href="https://platform.claude.com/settings/keys" target="_blank">platform.claude.com ↗</a>. Use is billed to that account.</p><p id="keymsg" role="alert"></p></form>
     <h2 class="eye">Things to try</h2>
@@ -29,6 +30,8 @@
     <label class="opt col"><div><b>About you and how you like things</b><span>For example: “My email is in Outlook. Write in British English.” Claude reads this with every request.</span></div><textarea id="custom" rows="3" maxlength="1500"></textarea></label>
     <label class="opt"><div><b>Keep the typing bar ready</b><span>After each request the cursor goes back to it, unless you have moved on.</span></div><input type="checkbox" data-c="keepFocus"></label>
     <label class="opt"><div><b>Show what it hears</b><span>Your words appear under the logo while you talk.</span></div><input type="checkbox" data-c="showWords"></label>
+    <label class="opt"><div><b>Starts when you say its name</b><span id="wakesay"></span></div><input type="checkbox" data-c="wake"></label>
+    <label class="opt col" id="own" hidden><div><b>Your own words for it</b><span id="ownsay" role="status"></span></div><input type="text" id="names" maxlength="160" spellcheck="false" placeholder="For example: hey jarvis, hey friday"></label>
     <label class="opt"><div><b id="login">Start with Windows</b><span id="loginsay">Waits quietly in the tray.</span></div><input type="checkbox" data-c="login"></label>
     <label class="opt"><div><b>Keep a history</b><span>Only on this <u>PC</u>.</span></div><input type="checkbox" data-c="history"></label>
     <div class="opt" id="up" hidden><div><b>Updates</b><span id="upsay" role="status"></span></div><button id="upgo" class="mini"></button></div>

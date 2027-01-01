@@ -48,8 +48,9 @@ mac:
   asarUnpack: ["**/node_modules/sherpa-onnx-darwin-arm64/**"]
   extraResources:
     - { from: native/bin/slipstream-helper, to: native/bin/slipstream-helper }
+    - { from: native/mac/keeper, to: native/bin/slipstream-keeper }
     - { from: assets, to: assets, filter: [tray.png, "tray@2x.png", icon.png, THIRD-PARTY.txt] }
     - { from: node_modules/electron/dist/LICENSES.chromium.html, to: assets/LICENSES.chromium.html }
   extendInfo:
-    NSMicrophoneUsageDescription: Slipstream listens while a session is on. Your words are turned into text on this Mac, and no sound leaves it.
+    NSMicrophoneUsageDescription: Slipstream listens while a session is on, and for its name if you switch that on. Your words are turned into text on this Mac, and no sound leaves it.
     NSHumanReadableCopyright: Slipstream by sideways.site
