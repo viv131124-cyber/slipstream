@@ -1,7 +1,7 @@
 {
   "name": "slipstream",
   "productName": "Slipstream",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Talk or type, and your computer does it.",
   "main": "app/main.js",
   "private": true,
