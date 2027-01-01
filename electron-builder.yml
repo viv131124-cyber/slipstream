@@ -3,6 +3,7 @@ productName: Slipstream
 copyright: Slipstream by sideways.site
 directories: { output: dist, buildResources: assets }
 npmRebuild: false
+afterPack: native/packed.js
 electronLanguages: [en-US]
 files:
   - app/**

@@ -10,8 +10,8 @@
     "start": "electron .",
     "native": "node native/build.js",
     "test": "node --test test/unit",
-    "dist:win": "node native/build.js && electron-builder --win --x64 --publish never",
-    "dist:mac": "node native/build.js mac && electron-builder --mac dir --arm64 --publish never -c.electronDist=node_modules/electron/dist && node native/dmg.js",
+    "dist:win": "node native/build.js && node native/parts.js win-x64 && electron-builder --win --x64 --publish never",
+    "dist:mac": "node native/build.js mac && node native/parts.js darwin-arm64 && electron-builder --mac dir --arm64 --publish never -c.electronDist=node_modules/electron/dist && node native/dmg.js",
     "pictures": "electron assets/make.js"
   },
   "dependencies": {

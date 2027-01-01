@@ -1,0 +1,11 @@
+// The release page of GitHub, as far as Slipstream uses it, on this machine: update.json and the packages out of a folder. rate: bytes a second; cut: the connection breaks off once after so many bytes; letter: another text instead of update.json, or null for "there is no release".
+const http = require('http'), fs = require('fs'), path = require('path');
+function releases(dir, { rate = 0, cut = 0, port = 0, files = {} } = {}) {
+  const s = { asked: [], rate, cut, letter: undefined, files }; const srv = http.createServer((q, r) => {
+    const url = decodeURIComponent(q.url.split('?')[0]), range = +((q.headers.range || '').match(/^bytes=(\d+)-$/) || [])[1] || 0; s.asked.push(url + (range ? ` from ${range}` : '')); const at = (to) => { r.writeHead(302, { location: to }); r.end(); }, none = () => { r.writeHead(404); r.end('Not Found'); };
+    if (/^\/latest\/download\/update\.json$/.test(url)) return s.letter === null ? none() : at('/store/update.json'); if (/^\/download\/v[\d.]+\/[\w.-]+$/.test(url)) return at('/store/' + url.split('/').pop()); if (!url.startsWith('/store/')) return none(); const name = path.basename(url); if (name === 'update.json' && s.letter !== undefined) return r.end(s.letter);
+    const f = path.join(dir, s.files[name] || name); let size; try { size = fs.statSync(f).size; } catch { return none(); } r.writeHead(range ? 206 : 200, { 'content-type': 'application/octet-stream', 'content-length': size - range, ...(range ? { 'content-range': `bytes ${range}-${size - 1}/${size}` } : {}) }); const big = size > 1e6, stop = big && s.cut && !range ? s.cut : 0; if (stop) s.cut = 0;
+    const i = fs.createReadStream(f, { start: range, highWaterMark: 1 << 18 }); let n = 0, t = Date.now(); i.on('data', (b) => { n += b.length; if (stop && n > stop) { i.destroy(); return r.destroy(); } const ok = r.write(b), wait = s.rate && big ? (n / s.rate) * 1000 - (Date.now() - t) : 0; if (!ok || wait > 4) { i.pause(); const on = () => setTimeout(() => i.resume(), Math.max(0, wait)); if (ok) on(); else r.once('drain', on); } }); i.on('end', () => r.end()); r.on('close', () => i.destroy());
+  }); return new Promise((ok) => srv.listen(port, '127.0.0.1', () => { s.url = `http://127.0.0.1:${srv.address().port}`; s.close = () => { srv.closeAllConnections(); srv.close(); }; ok(s); }));
+}
+module.exports = { releases };
