@@ -32,10 +32,10 @@ function number(s) { if (s == null) return null; const t = norm(String(s)).repla
 // How a name sounds, roughly: "Varts app" and "WhatsApp" come out the same. For names that the recogniser spells its own way, which depends a lot on the accent.
 const phon = kept((s) => s.toLowerCase().replace(/[^a-z]+/g, '').replace(/wh|v/g, 'w').replace(/ph/g, 'f').replace(/[ao]ugh|igh/g, 'a').replace(/ck|q/g, 'k').replace(/tch|ch/g, 'C').replace(/sh/g, 'S').replace(/th/g, 't').replace(/c(?=[eiy])/g, 's').replace(/c/g, 'k').replace(/x/g, 'ks').replace(/z/g, 's').replace(/e(?=s?$)/, '').replace(/[aeiouy]+/g, 'a').replace(/r(?=[^a]|$)/g, '').replace(/(.)\1+/g, '$1'));
 const NEAR = {}; for (const [k, c] of Object.entries({ wh: 0.3, wp: 0.5, wb: 0.5, wg: 0.5, wf: 0.4, wm: 0.7, td: 0.3, pb: 0.3, kg: 0.3, sS: 0.4, sC: 0.6, SC: 0.3, CJ: 0.4, jC: 0.3, mn: 0.4, lr: 0.6, fp: 0.6, jg: 0.4 })) { NEAR[k] = c; NEAR[k[1] + k[0]] = c; }
-const cost = (c) => (c === 'a' ? 0.35 : c === 'h' || c === 'r' ? 0.3 : 1);
+const cost = (c, first) => (c === 'a' ? 0.35 : c === 'h' || (c === 'r' && !first) ? 0.3 : 1);  /* an r is easily lost in the middle, but not at the beginning: "reader's code" is not Discord */
 function alike(a, b) {
-  const x = phon(a), y = phon(b); if (!x || !y || Math.abs(x.length - y.length) > 3) return 0; let p = [0]; for (let j = 1; j <= y.length; j++) p[j] = p[j - 1] + cost(y[j - 1]);
-  for (let i = 1; i <= x.length; i++) { const c = [p[0] + cost(x[i - 1])]; for (let j = 1; j <= y.length; j++) { const u = x[i - 1], v = y[j - 1]; c[j] = Math.min(p[j] + cost(u), c[j - 1] + cost(v), p[j - 1] + (u === v ? 0 : u === 'a' || v === 'a' ? 1.2 : NEAR[u + v] ?? 1.2)); } p = c; } return Math.max(0, 1 - p[y.length] / Math.max(x.length, y.length));
+  const x = phon(a), y = phon(b); if (!x || !y || Math.abs(x.length - y.length) > 3) return 0; let p = [0]; for (let j = 1; j <= y.length; j++) p[j] = p[j - 1] + cost(y[j - 1], j === 1);
+  for (let i = 1; i <= x.length; i++) { const c = [p[0] + cost(x[i - 1], i === 1)]; for (let j = 1; j <= y.length; j++) { const u = x[i - 1], v = y[j - 1]; c[j] = Math.min(p[j] + cost(u, i === 1), c[j - 1] + cost(v, j === 1), p[j - 1] + (u === v ? 0 : u === 'a' || v === 'a' ? 1.2 : NEAR[u + v] ?? 1.2)); } p = c; } return Math.max(0, 1 - p[y.length] / Math.max(x.length, y.length));
 }
 
 module.exports = { VERB, calls, bare, uncall, norm, strip, tight, squash, dist, sim, number, phon, alike };

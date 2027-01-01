@@ -126,6 +126,7 @@ struct Names {
 };
 
 // --- where the keyboard is
+struct Mark { El e; CFIndex len = -1; CFRange r{-1, 0}; int64_t n = 0; bool many = false; };  /* how a text was before the last key: for Focus::settled */
 struct Focus {
   static AXUIElementRef all() { static AXUIElementRef s = AXUIElementCreateSystemWide(); return s; }
   // Asked of everybody first: a panel like Spotlight has the keyboard while another program is still the one in front.
@@ -138,9 +139,17 @@ struct Focus {
   static bool takesText(AXUIElementRef e) { if (!e) return false; const std::string r = axStr(e, kAXRoleAttribute); if (r == "AXTextField" || r == "AXTextArea" || r == "AXComboBox") return true; if (r == "AXWebArea" || !has(e, kAXSelectedTextRangeAttribute)) return false; Boolean b = false; return AXUIElementIsAttributeSettable(e, kAXValueAttribute, &b) == kAXErrorSuccess && b; }
   static bool inText() { El f = now(); return takesText(f.p); }
   static void ready(double most) { const double t0 = nowMs(); while (!stopped() && !inText() && nowMs() - t0 < most) waitMs(20); }
+  // Keys reach a program through the queue of the system, but a text that goes through its door is there at once. So after a key that changes something there, it is watched until that has happened, before a text follows.
+  static inline Mark mark; static inline std::mutex markM;
+  static bool changes(const std::string& combo) { auto k = splitKeys(combo); if (k.empty()) return false; bool cmd = false; for (auto& x : k) std::transform(x.begin(), x.end(), x.begin(), ::tolower); for (size_t i = 0; i + 1 < k.size(); i++) if (k[i] != "shift" && k[i] != "alt" && k[i] != "option") cmd = true; static const std::set<std::string> without = {"enter", "return", "kp_enter", "tab", "space", "backspace", "delete", "left", "right", "up", "down", "home", "end", "pageup", "pagedown"}, with = {"left", "right", "up", "down", "backspace", "v", "x", "z"}; const std::string& l = k.back(); return cmd ? with.count(l) > 0 : without.count(l) > 0 || l.size() == 1; }
+  static void noted(AXUIElementRef e, bool many) { Mark m; m.len = length(e); if (m.len < 0 || !range(e, m.r)) return; m.e = keepEl(e); m.n = g_sent; m.many = many; std::lock_guard<std::mutex> l(markM); mark = std::move(m); }
+  static void settled() {
+    Mark m; { std::lock_guard<std::mutex> l(markM); if (!mark.e) return; m = std::move(mark); mark = Mark(); } if (g_sent <= m.n) return; double changed = 0;
+    for (const double t0 = nowMs(); !stopped(); waitMs(3)) { CFRange b; const CFIndex l = length(m.e.p); if (l < 0 || !range(m.e.p, b)) return; if (l != m.len || b.location != m.r.location || b.length != m.r.length) { m.len = l; m.r = b; changed = nowMs(); } const double t = nowMs(); if (changed ? !m.many || t - changed > 30 || t - t0 > 1500 : t - t0 > 250) return; }
+  }
   // Waits until the program has dealt with every key sent so far. It answers questions between two keys, so it is asked once for each key that has been sent since the last time.
   static void through() {
-    const int64_t n = g_sent; if (g_done >= n) return; const double t0 = nowMs(), most = g_counted && !IsSecureEventInputEnabled() ? 500 : 45; while (g_passed < n && nowMs() - t0 < most) waitMs(0.5); waitMs(1); const pid_t p = activePid(); CF<CFTypeRef> v; const int64_t left = std::max<int64_t>(4, std::min<int64_t>(n - g_done, 200)); const double t1 = nowMs(); for (int64_t k = 0; p && p != g_us && k < left && nowMs() - t1 < 1500; k++) if (AXUIElementCopyAttributeValue(axApp(p), kAXRoleAttribute, v.out()) != kAXErrorSuccess) break; g_done = n;
+    const int64_t n = g_sent; if (g_done >= n) return; const double t0 = nowMs(), most = g_counted && !IsSecureEventInputEnabled() ? 500 : 45; while (g_passed < n && nowMs() - t0 < most) waitMs(0.5); waitMs(1); const pid_t p = activePid(); CF<CFTypeRef> v; const int64_t left = std::max<int64_t>(4, std::min<int64_t>(n - g_done, 200)); const double t1 = nowMs(); for (int64_t k = 0; p && p != g_us && k < left && nowMs() - t1 < 1500; k++) if (AXUIElementCopyAttributeValue(axApp(p), kAXRoleAttribute, v.out()) != kAXErrorSuccess) break; g_done = n; settled();
   }
   // The same before the keyboard goes somewhere else, or the window it is in changes: a slow program gets the time to take everything, with one answer for every key. One that does not answer at all is not waited for.
   static void landed(double most = 3000) {
@@ -164,6 +173,15 @@ struct Focus {
       if (!anew) return there || (range(e, b) && (b.location != a.location || b.length != a.length));  /* something has arrived: once more would be too much */ if (there && length(e) <= (CFIndex)s.length + 1) return true;  /* anything else is still there: once more in the place of everything */
     }
     return true;
+  }
+  // Letters are taken back through the same door, for the same reason: as keys they could come after the text that follows ("bring something warm.and then ho"). n < 0: those behind the cursor. What is selected goes with the first one, like with the key.
+  static bool takeBack(AXUIElementRef e, int n) {
+    const bool all = g_all && g_all == g_sent && g_allT > g_lastHit; through(); Boolean can = false, may = false; CFRange a{-1, 0}, b{-1, 0}; if (AXUIElementIsAttributeSettable(e, kAXSelectedTextAttribute, &can) != kAXErrorSuccess || !can || AXUIElementIsAttributeSettable(e, kAXSelectedTextRangeAttribute, &may) != kAXErrorSuccess || !may || !range(e, a) || a.location < 0 || (all && !everything(e, a))) return false;
+    const CFIndex len = length(e); if (len < 0) return false; CFRange r = a; CFIndex left = std::abs(n) - (a.length > 0 ? 1 : 0);
+    if (left > 0 && n > 0 && a.location > 0) { const CFIndex from = std::max<CFIndex>(0, a.location - left * 4 - 16); NSString* s = ns(part(e, CFRangeMake(from, a.location - from))); if ((CFIndex)s.length != a.location - from) return false; NSUInteger i = s.length; while (left-- > 0 && i > 0) i = [s rangeOfComposedCharacterSequenceAtIndex:i - 1].location; r = CFRangeMake(from + i, a.location + a.length - from - i); }
+    else if (left > 0 && n < 0) { const CFIndex from = a.location + a.length, to = std::min<CFIndex>(len, from + left * 4 + 16); if (to > from) { NSString* s = ns(part(e, CFRangeMake(from, to - from))); if ((CFIndex)s.length != to - from) return false; NSUInteger i = 0; while (left-- > 0 && i < s.length) i = NSMaxRange([s rangeOfComposedCharacterSequenceAtIndex:i]); r.length = a.length + i; } }
+    if (r.length <= 0) return true; auto set = [&](CFRange x) { CF<AXValueRef> v(AXValueCreate(kAXValueTypeCFRange, &x)); return AXUIElementSetAttributeValue(e, kAXSelectedTextRangeAttribute, v.p) == kAXErrorSuccess; }; auto is = [&](CFRange x, double most) { for (const double t0 = nowMs(); nowMs() - t0 < most; waitMs(2)) if (range(e, b) && b.location == x.location && b.length == x.length) return true; return false; };
+    if ((r.location != a.location || r.length != a.length) && (!set(r) || !is(r, 500))) { set(a); return false; } if (AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute, CFSTR("")) == kAXErrorSuccess && is(CFRangeMake(r.location, 0), 800)) return true; if (length(e) != len) return true;  /* something has gone: once more would be too much */ set(a); return false;
   }
   // The last `n` letters before the cursor, to see whether what was typed has arrived as it should. Nothing from a password box.
   static bool before(int n, std::string& out) { through(); El f = now(); if (!f || isPassword(f.p) || !takesText(f.p)) return false; CFRange r; if (range(f.p, r) && r.location >= 0) { const CFIndex from = std::max<CFIndex>(0, r.location - n); if (r.location == from) { out = ""; auto v = axGet(f.p, kAXValueAttribute); if (str(v.p).empty()) return true; } else { out = part(f.p, CFRangeMake(from, r.location - from)); if (!out.empty()) return true; } } auto v = axGet(f.p, kAXValueAttribute); if (!v || CFGetTypeID(v.p) != CFStringGetTypeID()) return false; out = str(v.p); return true; }

@@ -1,7 +1,7 @@
 // The instant layer: turns what is being said into actions with no AI call, often before the sentence is over.
 // parse(text, ctx) -> { steps, rest, done }. `steps` are in order; `rest` is whatever this layer does not understand (it goes to the AI).
 // Every step has a `pace`: "eager" may fire while the person is still talking, "normal" waits for a short breath, "breath" for a slightly longer one, "careful" for a clear pause.
-const { VERB, norm, strip, uncall, bare, tight, squash, sim, number, dist } = require('./words'); const { scoreName, resolvePlace, named, folder, windowOf, NOLOOK } = require('./where'); const { look, place: placeOf, app: appFor, go, called } = require('./look'); const { MAC, key } = require('./os');
+const { VERB, norm, strip, uncall, bare, tight, squash, sim, number, dist } = require('./words'); const { scoreName, resolvePlace, named, surely, folder, windowOf, NOLOOK } = require('./where'); const { look, place: placeOf, app: appFor, go, called } = require('./look'); const { MAC, key } = require('./os');
 
 const L = (combo, label, pace = 'eager', extra = {}) => ({ op: 'keys', combo, label, pace, ...extra }), K = (combo, ...r) => L(key(combo), ...r);  // K: a shortcut for something, L: exactly the keys that were said
 const W = (what, label, pace) => ({ op: 'win', what, label, pace });
@@ -76,7 +76,8 @@ function clause(raw, ctx) {
     const web = /^(?:navigate|visit|load)/.test(m[1]) || /\b(?:website|site|web page|webpage|dot com|\.com)$/.test(m[2]), sw = /^(?:switch|go back)/.test(m[1]); let place = m[2]; let inside = false; const w = place.match(/^(.+?) (?:in|on|with) (?:google )?(?:chrome|edge|firefox|the browser|my browser|a new tab)$/); if (w) { place = w[1]; inside = true; }
     if (sw || !web) { const win = (ctx.windows || []).map((x) => ({ x, q: Math.max(scoreName(place, x.title.split(/ [-–—|] /).pop() || ''), scoreName(place, x.exe.replace(/\.exe$/i, '')), scoreName(place, x.title) * 0.97) })).sort((a, b) => b.q - a.q)[0]; if (win && win.q >= (sw ? 0.7 : 0.97) && sw) return { op: 'win', what: 'focus', hwnd: win.x.hwnd, label: `Switch to ${cap(place)}`, pace: 'normal' }; }
     const r = resolvePlace(place, ctx, web ? 'site' : 'app'); const loose = /^(?:show|show me|let me see|start|run)$/.test(m[1]);
-    if (r && r.q >= (loose ? 0.93 : place.length <= 4 ? 0.9 : 0.68)) { const pace = r.q < 0.93 ? 'careful' : !r.longer ? 'eager' : r.longer === 'inside' ? 'breath' : 'normal'; if (r.kind === 'app' && !inside) return { op: 'launch', app: r.id, name: r.name, label: `Open ${r.name}`, pace, q: r.q }; if (r.kind === 'site' || inside) { if (r.kind === 'site') return { op: 'open', url: r.url, name: r.name, label: `Open ${cap(r.name)}`, pace, q: r.q }; } }
+    const seen = r && r.q < 0.93 && !inside && findOnScreen(place, ctx.els), there = seen && seen.sure && seen.q >= Math.min(0.92, r.q);  /* only alike, and something on the screen has just that name: "open Print" is the button, not Paint */
+    if (r && !there && r.q >= (loose ? 0.93 : place.length <= 4 ? 0.9 : 0.68)) { const pace = r.q < 0.93 ? 'careful' : !r.longer ? 'eager' : r.longer === 'inside' ? 'breath' : 'normal'; if (r.kind === 'app' && !inside) return { op: 'launch', app: r.id, name: r.name, label: `Open ${r.name}`, pace, q: r.q }; if (r.kind === 'site' || inside) { if (r.kind === 'site') return { op: 'open', url: r.url, name: r.name, label: `Open ${cap(r.name)}`, pace, q: r.q }; } }
   }
   if ((m = t.match(/^(click|click on|press|press on|tap|tap on|hit|select|choose|double click|double click on|right click|right click on|hover|hover over)(?: the)? (.+)$/))) {
     const f = findOnScreen(m[2], ctx.els); if (f && f.sure) { const two = /^double/.test(m[1]), right = /^right/.test(m[1]), hover = /^hover/.test(m[1]); return { op: hover ? 'hover' : 'click', el: f.el, count: two ? 2 : 1, button: right ? 'right' : 'left', label: `${hover ? 'Point at' : 'Click'} ${f.el.n.slice(0, 32)}`, pace: f.q >= 0.97 ? (f.alone && !two && !right ? 'eager' : 'normal') : 'careful', q: f.q }; }
@@ -104,8 +105,8 @@ const TYPE = '(?:type|tight|tite|tipe|tyke|taip|tide(?! (?:times?|tables?|charts
 const OPENS = /^\W*(?:(?:okay|ok|so|now|please|can you|could you|would you)\b\W*)*(?:open|launch|start|go to|switch to)\b/i;
 function mend(t, ctx) {
   let s = t.replace(/\bnote ?(?:padd?(?:ent|on|en|in|ing|ed|and|ant)|pattern|patent)\b(?=[\s,]+(?:type|tight|tite|tide)\b)/i, 'Notepad and');
-  s = s.replace(/^(Open|Close|Launch|Start|Quit)(?=[A-Z][a-z])/, '$1 ');  /* "OpenTeam Viewer" */ const o = s.match(/^(upon|urban|often|opened|opens|hoping|oh been|oh pen|\w{3,5})([\s,]+)([\s\S]+)$/i), odd = o && /^(?:upon|urban|often|opened|opens|hoping|oh )/i.test(o[1]);
-  if (o && !/^open$/i.test(o[1]) && (odd || dist(o[1].toLowerCase(), 'open', 1) <= 1)) { const p = named(o[3].split(/[\s,]+(?:and|then)\b/i)[0], ctx); if (p && (p.kind === 'app' || (odd && p.kind === 'site')) && !(odd && p.guess)) s = 'open' + o[2] + o[3]; }
+  s = s.replace(/^(Open|Close|Launch|Start|Quit)(?=[A-Z][a-z])/, '$1 ');  /* "OpenTeam Viewer" */ const o = s.match(/^(upon|urban|often|opened|opens|hoping|oh been|oh pen|up and|up in|openly|oh|own|an|\w{3,5})([\s,]+)([\s\S]+)$/i), odd = o && /^(?:upon|urban|often|opened|opens|openly|hoping|oh|up (?:and|in)|own|an)\b/i.test(o[1]);
+  if (o && !/^open$/i.test(o[1]) && (odd || dist(o[1].toLowerCase(), 'open', 1) <= 1)) { const short = /^(?:oh|own|an|up (?:and|in))$/i.test(o[1]), x = short ? o[3] : o[3].split(/[\s,]+(?:and|then)\b/i)[0], p = odd ? surely(x.replace(/[.,!?]+$/, ''), ctx) : named(x, ctx); if (p && (p.kind === 'app' || (odd && p.kind === 'site')) && !(short && p.key === 'google')) s = 'open' + o[2] + o[3]; }  /* after a word like "oh" only when nothing but the name follows */
   const opens = OPENS.test(s), fresh = !!ctx.last && ctx.last.age < 6000; if (!opens && !fresh) return s;
   if (!opens) { const q = s.match(/^(\w{1,6})[\s,.]+([\s\S]+)$/); if (q && ONLY_TYPE.test(q[2]) && !clause(q[1], ctx)) s = q[2]; }
   return s.replace(AND_TYPE, '$1$2type');
@@ -118,7 +119,7 @@ function parse(text, ctx = {}) {
   if (ctx.confirming) { const t = norm(strip(rest)) || norm(rest), r = norm(rest); if (NO.has(r) || NO.has(t)) return { steps: [{ op: 'answer', yes: false, pace: 'eager', label: 'No' }], rest: '', done: true }; if (YES.has(r) || YES.has(t)) return { steps: [{ op: 'answer', yes: true, pace: 'normal', label: 'Yes' }], rest: '', done: true }; }
   const late = more(rest, ctx); if (late) return { steps: [late], rest: '', done: true };
   if (REDO.test(rest)) rest = rest.replace(REDO, '');  /* "No, look for my messages in WhatsApp" */
-  rest = mend(rest, ctx);
+  const unsure = /^\W*(?:oh|own|an|up (?:and|in))\b/i.test(rest); rest = mend(rest, ctx);  /* "Oh, Spotify" may go on: "... is so slow today" */
   // "left, left, down": quick runs of one-word commands without a breath in between
   const run = norm(rest).split(' '); if (run.length > 1 && run.length <= 12 && run.every((w) => PH[w] && PH[w].again)) return { steps: run.map((w) => ({ ...PH[w], pace: 'eager', words: 1 })), rest: '', done: true };
   if (ctx.last && !ctx.in && !NOLOOK.test(ctx.last.key) && ctx.last.age < (/^(?:and|then|and then|also)\b/i.test(rest) ? 9000 : 5000)) ctx = { ...ctx, in: ctx.last, weak: true };  /* "open Spotify" ... "and search for lofi" */
@@ -130,6 +131,7 @@ function parse(text, ctx = {}) {
     const closed = cut > 0, tail = closed ? rest.slice(cut + mm[0].length).trim() : ''; steps.push(closed ? { ...s, pace: s.pace === 'careful' && /^(?:keys|win)$/.test(s.op) || s.seek && !/\s/.test(tail) ? 'careful' : 'eager', open: false } : s.seek && HANGS.test(head) ? { ...s, hangs: true } : s); rest = tail;
     const dangling = !closed && /\b(?:and|then|and then)[\s,.]*$/i.test(head); if (dangling) { const again = clause(head.replace(/[\s,]*\b(?:and then|and|then)[\s,.]*$/i, ''), ctx); if (again) steps[steps.length - 1] = again.seek ? { ...again, hangs: true } : { ...again, pace: 'eager', open: false }; }
   }
+  if (unsure && steps[0]) steps[0] = { ...steps[0], pace: 'careful' };
   return { steps, rest: '', done: true };
 }
 
