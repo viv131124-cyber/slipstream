@@ -35,9 +35,9 @@ class Voice {
   }
 
   // These words have been dealt with. The listener works in a process of its own: it may be in the middle of reading them once more, or have done so already. What it says carries the number of times it has been told to forget something, so that can be told.
-  cut(t, to) { this.cuts++; this.cutT = this.h.now(); this.spent = t; this.h.consume(t, to); }
-  // ... up to the k-th of these words.
-  before(w, k) { const t = w[k].t; this.cut(Math.max(0, Math.min(t - 0.04, (w[k - 1].e || w[k - 1].t) + 0.1)), t + 0.1); }
+  cut(t, to, long) { this.cuts++; this.cutT = this.h.now(); this.spent = t; this.h.consume(t, to, long); }
+  // ... up to the k-th of these words: what follows is dictated.
+  before(w, k) { const t = w[k].t; this.cut(Math.max(0, Math.min(t - 0.04, (w[k - 1].e || w[k - 1].t) + 0.1)), t + 0.1, true); }
   // An old reading: nothing in it is new. Only the end of a phrase is not read again, so of that what comes after the words that are done with is kept.
   late(e) { if (!/^(?:final|commit)$/.test(e.type)) return null; const w = (e.words || []).filter((x) => x.t >= this.spent - 0.03); return w.length ? { ...e, words: w, text: w.map((x) => x.w).join(' ') } : null; }
 
@@ -47,8 +47,10 @@ class Voice {
     else if (e.type === 'speech') { if (e.on) { if (!this.keep) this.clear(); this.keep = false; this.called = !!e.named; } else { this.hist = []; this.fired = []; } }
   }
   // A very long phrase has lost its first part (see commit() in listener.js). What they dictate goes on after it, and with a small letter if that is how it was read a moment ago, in the middle of the sentence.
+  // On a slow computer that can come before it was clear that they dictate: now it is. What they want before that ("open Notepad and type ...") is done first.
   commit(e) {
-    if (!this.only) { this.prefix = this.full(e.text); return; } if (!e.text && !e.rest) return; this.done = (this.done + ' ' + this.cased(e.text)).trim(); this.low = (e.rest || '').split(' ')[0]; const p = writing(e.rest || ''); this.hist = [{ text: e.rest || '', p, sigs: p.steps.map(sig) }];
+    let text = e.text; if (!this.only) { const p = text && !this.prefix ? this.read(text, e.words) : null, n = p ? p.steps.length : 0, s = n && p.steps[n - 1]; if (!s || s.op !== 'type' || !s.text || p.rest) { this.prefix = this.full(text); return; } for (let i = this.fired.length; i < n - 1; i++) this.h.fire(p.steps[i], { text, at: this.lastAt }); text = s.text; if (this.typed === null) { this.typed = ''; this.h.typeStart(s); text = text.replace(/^\p{Ll}/u, (c) => c.toUpperCase()); } this.only = true; this.fired = []; }
+    if (!text && !e.rest) return; this.done = (this.done + ' ' + this.cased(text)).trim(); this.low = (e.rest || '').split(' ')[0]; const p = writing(e.rest || ''); this.hist = [{ text: e.rest || '', p, sigs: p.steps.map(sig) }];
   }
   cased(t) { const w = this.low, m = w && /^\p{Ll}/u.test(w) ? t.match(/^(\p{Lu})(\S*)/u) : null; return m && !/^I(?:['’]\w+)?[,.]?$/.test(m[0]) ? m[1].toLowerCase() + t.slice(1) : t; }
   // Arrow words are quick once they are in use, or when what is in front is clearly moved with them.
@@ -87,7 +89,7 @@ class Voice {
   }
   // "type ..." is written while it is being spoken: words count as settled once two readings agree and newer words follow them.
   dictate(s, e, before, closing) {
-    const all = (t) => tidy((this.done + ' ' + t).trim()), now = all(s.text), was = before && before.op === 'type' ? all(before.text) : ''; if (this.typed === null) { if (!now || (!was && !e.end)) return; this.typed = ''; this.h.typeStart(s); if (!closing && !e.end) this.begin(s, e); }
+    const all = (t) => tidy((this.done + ' ' + t).trim()), now = all(s.text), was = before && before.op === 'type' ? all(before.text) : ''; if (this.typed === null) { if (!now || (!was && !e.end && !(e.quiet >= 200))) return; this.typed = ''; this.h.typeStart(s); if (!closing && !e.end) this.begin(s, e); }
     let stable = ''; if (e.end || closing || e.quiet > 180) stable = now; else { const a = now.split(/(?<=\s)/), b = was.split(/(?<=\s)/); let k = 0; while (k < a.length - 1 && k < b.length && a[k] === b[k]) k++; stable = a.slice(0, k).join('').replace(OPEN, ''); }
     this.write(stable, e.end || closing || e.quiet > 180); if (e.end) this.endType();
   }

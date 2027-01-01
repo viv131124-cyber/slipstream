@@ -5,6 +5,8 @@ directories: { output: dist, buildResources: assets }
 npmRebuild: false
 afterPack: native/packed.js
 electronLanguages: [en-US]
+# Nobody else can use the program to run scripts of their own: they would have everything that it is allowed to do, like the mouse and the keyboard.
+electronFuses: { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false, onlyLoadAppFromAsar: true }
 files:
   - app/**
   - package.json

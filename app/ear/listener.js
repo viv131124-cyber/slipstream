@@ -3,21 +3,22 @@
 // classic streaming recogniser, which has to wait to hear what comes next.
 const RATE = 16000; const { press } = require('./carrier'); const { ON } = require('./wake');
 
+const same = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 class Listener {
   // sherpa: the sherpa-onnx-node module. emit(event) receives {type: ready|speech|partial|pause|final|level}
   constructor(sherpa, dir, emit, opt = {}) {
-    const path = require('path'); const f = (n) => path.join(dir, n); this.emit = emit; this.o = { hop: 45, second: 1.2, threads: 2, pauseMs: 110, endMs: 1300, pre: 0.36, maxSec: 14, pad: 0.1, first: 640, again: 240, reach: 2100, gap: 260, sure: -1.8, sureLong: -1.8, sureOwn: -1, sureOn: -0.4, over: 0.25, lead: 0.3, rest: 0, level: 0.14, lift: 300, ...opt };
+    const path = require('path'); const f = (n) => path.join(dir, n); this.emit = emit; this.o = { hop: 45, second: 1.2, threads: 2, pauseMs: 110, endMs: 1300, pre: 0.36, maxSec: 14, pad: 0.1, first: 640, again: 240, reach: 2100, gap: 260, busy: 600, least: 4, whole: 8, keep: 0.35, sure: -1.8, sureLong: -1.8, sureOwn: -1, sureOn: -0.4, over: 0.25, lead: 0.3, rest: 0, level: 0.14, lift: 300, ...opt };
     this.rec = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { transducer: { encoder: f('encoder.int8.onnx'), decoder: f('decoder.int8.onnx'), joiner: f('joiner.int8.onnx') }, modelType: 'nemo_transducer', tokens: f('tokens.txt'), numThreads: this.o.threads, provider: 'cpu', debug: 0 }, ...(this.o.beam ? { decodingMethod: 'modified_beam_search', maxActivePaths: this.o.beam } : { decodingMethod: 'greedy_search' }) });
     this.vad = new sherpa.Vad({ sileroVad: { model: f('silero_vad.onnx'), threshold: 0.42, minSpeechDuration: 0.05, minSilenceDuration: 0.09, windowSize: 512, maxSpeechDuration: 60 }, sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: 0 }, 70);
     this.buf = new Float32Array(RATE * 32); this.n = 0; this.base = 0; this.total = 0; this.ring = new Float32Array(Math.round(RATE * this.o.pre)); this.rn = 0; this.win = new Float32Array(512); this.wn = 0;
-    this.carrier = press(); this.skip = 0; this.on = false; this.lastLoud = 0; this.lastDecN = 0; this.lastVoice = 0; this.paused = false; this.text = ''; this.words = []; this.seq = 0; this.decMs = 40; this.lvl = 0; this.lvlT = 0; this.peak = 0; this.utt = 0; this.cuts = 0; this.noise = 0.003;
-    this.decodeRaw(new Float32Array(RATE)); this.decodeRaw(new Float32Array(RATE)); this.decMs = 40;  // the first runs are slow: get them out of the way
+    this.carrier = press(); this.skip = 0; this.on = false; this.lastLoud = 0; this.lastDecN = 0; this.lastVoice = 0; this.paused = false; this.text = ''; this.words = []; this.seq = 0; this.decMs = 40; this.pace = 25; /* milliseconds that one second of sound takes to be read */ this.lvl = 0; this.lvlT = 0; this.peak = 0; this.utt = 0; this.cuts = 0; this.noise = 0.003;
+    this.decodeRaw(new Float32Array(RATE)); this.decodeRaw(new Float32Array(RATE)); this.decMs = 40; this.pace = 25;  // the first runs are slow: get them out of the way
   }
-  decodeRaw(x) { const t = performance.now(), st = this.stream(x); this.rec.decode(st); return this.result(st, performance.now() - t); }
-  async decode(x, hot) { const t = performance.now(), st = this.stream(x, hot); await this.rec.decodeAsync(st); return this.result(st, performance.now() - t); }
+  decodeRaw(x) { const t = performance.now(), st = this.stream(x); this.rec.decode(st); return this.result(st, performance.now() - t, x.length); }
+  async decode(x, hot) { const t = performance.now(), st = this.stream(x, hot); await this.rec.decodeAsync(st); return this.result(st, performance.now() - t, x.length); }
   stream(x, hot = this.hot) { const st = hot && this.o.beam ? this.rec.createStream(hot) : this.rec.createStream(); st.acceptWaveform({ samples: x, sampleRate: RATE }); return st; }
-  result(st, ms) {
-    const r = this.rec.getResult(st); this.decMs = this.decMs * 0.7 + ms * 0.3;
+  result(st, ms, n = 0) {
+    const r = this.rec.getResult(st); this.decMs = this.decMs * 0.7 + ms * 0.3; if (n >= RATE) { const p = ms / (n / RATE); this.pace = this.pace * 0.8 + p * 0.2; }
     const words = []; const tk = r.tokens || [], ts = r.timestamps || []; for (let i = 0; i < tk.length; i++) { const s = tk[i]; if (/^[\s▁]/.test(s) || !words.length) words.push({ w: s.replace(/^[\s▁]+/, ''), t: ts[i] || 0, e: ts[i] || 0 }); else { words[words.length - 1].w += s; words[words.length - 1].e = ts[i] || 0; } } return { text: (r.text || '').trim(), words, ms, raw: r };
   }
   feed(chunk) {  // Float32Array, 16 kHz mono
@@ -28,26 +29,29 @@ class Listener {
     if (this.total - this.lvlT > RATE / (this.names ? 1 : 30)) { this.lvlT = this.total; this.emit({ type: 'level', v: this.lvl, at: this.total / RATE }); } void start;
   }
   voice(yes) {
-    if (yes) { this.lastVoice = this.total; if (!this.on) { this.on = true; this.utt++; this.skip = Math.max(0, this.rn - Math.round(RATE * 0.2)); this.buf.set(this.ring.subarray(this.ring.length - this.rn), 0); this.n = this.rn; this.base = this.total - this.n; this.lastDecN = this.n - (RATE * 0.12 | 0); this.text = ''; this.words = []; this.paused = false; this.peak = 0; this.lastLoud = this.total; this.deaf = false; if (!this.names) this.emit({ type: 'speech', on: true, utt: this.utt, at: this.total / RATE }); } else if (this.paused) { this.paused = false; } }
+    if (yes) { this.lastVoice = this.total; if (!this.on) { this.on = true; this.utt++; this.long = false; this.over = null; this.skip = Math.max(0, this.rn - Math.round(RATE * 0.2)); this.buf.set(this.ring.subarray(this.ring.length - this.rn), 0); this.n = this.rn; this.base = this.total - this.n; this.lastDecN = this.n - (RATE * 0.12 | 0); this.text = ''; this.words = []; this.paused = false; this.peak = 0; this.lastLoud = this.total; this.deaf = false; if (!this.names) this.emit({ type: 'speech', on: true, utt: this.utt, at: this.total / RATE }); } else if (this.paused) { this.paused = false; } }
   }
   quietMs() { return (this.total - this.lastLoud) / RATE * 1000; }
   silentMs() { return (this.total - this.lastVoice) / RATE * 1000; }
   // Call after feeding everything that has arrived, and wait for it before calling anything else. Reads the phrase again when there is enough new sound.
   async tick() {
     if (!this.on) return false; if (this.names) return this.watch(); const silent = this.silentMs(), fresh = (this.n - this.lastDecN) / RATE * 1000, hop = Math.max(this.o.hop, this.decMs * 1.15); let did = false;
-    if (fresh >= hop && silent < this.o.pauseMs + 200) { await this.read(); did = true; }
-    if (!this.paused && silent >= this.o.pauseMs) { if (!did && fresh > 25) { await this.read(); did = true; } this.paused = true; this.emit({ type: 'pause', utt: this.utt, cut: this.cuts, text: this.text, words: this.words, seq: this.seq }); }
+    if (fresh >= hop && silent < this.o.pauseMs + 200) { await this.read(); did = true; } if (did && this.behind) { this.commit(); return true; }
+    if (!this.paused && silent >= this.o.pauseMs) { if (!did && fresh > 25) { await this.read(); did = true; if (this.behind) { this.commit(); return true; } } this.paused = true; this.emit({ type: 'pause', utt: this.utt, cut: this.cuts, text: this.text, words: this.words, seq: this.seq }); }
     if (silent >= 100 && this.total - (this.quietT || 0) > RATE * 0.03) { this.quietT = this.total; this.emit({ type: 'quiet', silent, quiet: this.quietMs() }); if (!this.on) return true; }
     if (silent >= this.o.endMs) { this.finish(); return true; }
-    if (this.n > RATE * this.o.maxSec || this.n > RATE * 8 && this.decMs > 450) this.commit(); return did;  /* earlier on a slow computer: the words would come later and later */
+    if (silent < this.o.pauseMs && this.n > RATE * this.most()) this.commit(); return did;
   }
+  // How long a phrase may get, in seconds, before its first part is settled. A slow computer would need longer and longer to read a long one, and the words would come later and later. A command is only understood as a whole, so that gets more time than a text they dictate.
+  most() { return Math.max(this.long ? this.o.least : this.o.whole, Math.min(this.o.maxSec, this.o.busy / this.pace)); }
   // Every phrase is read at the same loudness, so that a quiet microphone, or somebody who sits far away, is understood as well as anybody else. Its level is what one moment (20 ms) in ten is louder than; quiet ones are raised to what the recogniser likes best.
   raise(x, n) { const l = []; for (let i = 0; i + 320 <= n; i += 320) { let e = 0; for (let j = i; j < i + 320; j++) e += x[j] * x[j]; l.push(e); } if (!l.length) return 1; l.sort((a, b) => a - b); const now = Math.sqrt(l[Math.floor(l.length * 0.9)] / 320), g = Math.min(this.o.lift, this.o.level / Math.max(now, 1e-6)); if (g <= 1) return 1; for (let i = 0; i < n; i++) x[i] *= g; return g; }
   // A very short phrase is read twice at the same time: as it is, and with the carrier word in front.
   async read() {
-    const pad = Math.round(this.o.pad * RATE), x = new Float32Array(this.n + pad); x.set(this.buf.subarray(0, this.n)); const g = this.raise(x, this.n); this.lastDecN = this.n; const slow = this.decMs > 70, twice = this.n - this.skip < RATE * this.o.second && this.words.length <= 1 && (!slow || !this.words.length || this.quietMs() >= 40);  /* on a slow PC the second reading waits until the word seems to be over */
-    const [r, two] = await Promise.all([this.decode(x), twice ? this.second(g) : null]), alt = r.words.length <= 1 ? two : null; this.text = r.text; this.words = r.words.map((w) => ({ w: w.w, t: w.t + this.base / RATE, e: w.e + this.base / RATE })); this.seq++;
-    this.emit({ type: 'partial', utt: this.utt, cut: this.cuts, seq: this.seq, text: r.text, words: this.words, alt, quiet: Math.round(this.quietMs()), silent: Math.round(this.silentMs()), ms: Math.round(r.ms), at: this.total / RATE });
+    /* more has come in than it can read at once: only the first part is read and then settled, and the rest is next. Otherwise every reading takes longer than the one before, and it never catches up */ const n = Math.min(this.n, Math.round((this.most() + 0.5) * RATE)), behind = this.behind = n < this.n;
+    const pad = Math.round(this.o.pad * RATE), x = new Float32Array(n + pad); x.set(this.buf.subarray(0, n)); const g = this.raise(x, n); this.lastDecN = n; const slow = this.decMs > 70, twice = !this.over && this.n - this.skip < RATE * this.o.second && this.words.length <= 1 && (!slow || !this.words.length || this.quietMs() >= 40);  /* on a slow PC the second reading waits until the word seems to be over */
+    const [r, two] = await Promise.all([this.decode(x), twice ? this.second(g) : null]), alt = r.words.length <= 1 ? two : null; this.words = this.rest(r.words.map((w) => ({ w: w.w, t: w.t + this.base / RATE, e: w.e + this.base / RATE }))); this.text = this.over ? this.words.map((w) => w.w).join(' ') : r.text; this.seq++;
+    this.emit({ type: 'partial', utt: this.utt, cut: this.cuts, seq: this.seq, text: this.text, words: this.words, alt, quiet: behind ? 0 : Math.round(this.quietMs()), silent: behind ? 0 : Math.round(this.silentMs()), ms: Math.round(r.ms), at: (behind ? this.base + n : this.total) / RATE });
   }
   // A second opinion on a very short phrase: the same sound with the carrier word in front of it. Only what comes after the carrier counts.
   async second(g = 1) {
@@ -55,20 +59,25 @@ class Listener {
     const r = await this.decode(x), after = (1600 + c.length + 200) / RATE; return r.words.filter((w) => w.t > after).map((w) => w.w).join(' ');
   }
   finish() { const e = { type: 'final', utt: this.utt, cut: this.cuts, text: this.text, words: this.words }; this.on = false; this.n = 0; this.rn = 0; this.paused = false; this.emit(e); }
-  // Everything before `t` (seconds) has been dealt with: forget it, so that the next words are read on their own. With `to`: somewhere between the two a word ends and the next one begins.
-  consume(t, to = 0) { this.cuts++; this.forget(to > t ? this.gap(t, to) : t, this.o.rest); }
+  // Everything before `t` (seconds) has been dealt with: forget it, so that the next words are read on their own. With `to`: somewhere between the two a word ends and the next one begins. `long`: from here on they dictate.
+  consume(t, to = 0, long = false) { this.cuts++; if (long) this.long = true; if (this.over && t >= this.over.t) this.over = null; this.forget(to > t ? this.gap(t, to) : t, this.o.rest); }
+  mean() { let s = 0; for (let i = 0; i < this.n; i++) s += Math.abs(this.buf[i]); return Math.max(1e-7, s / Math.max(1, this.n)); }
   // The quietest moment between two points in time: that is where one word ends, or where the lips close in it ("ty-pe").
-  gap(a, b, w = 320) { const from = Math.max(0, Math.round(a * RATE) - this.base), to = Math.max(from, Math.min(this.n, Math.round(b * RATE) - this.base)); let at = to, low = Infinity; for (let i = from; i + w <= to; i += 80) { let e = 0; for (let j = 0; j < w; j++) e += Math.abs(this.buf[i + j]); if (e < low) { low = e; at = i + (w >> 1); } } return (this.base + at) / RATE; }
+  gap(a, b, w = 320) { const from = Math.max(0, Math.round(a * RATE) - this.base), to = Math.max(from, Math.min(this.n, Math.round(b * RATE) - this.base)); let at = to, low = Infinity; for (let i = from; i + w <= to; i += 80) { let e = 0; for (let j = 0; j < w; j++) e += Math.abs(this.buf[i + j]); if (e < low) { low = e; at = i + (w >> 1); } } this.low = low / w; return (this.base + at) / RATE; }
   // lead: seconds of quiet that are put in front of what is left. A phrase that begins in the middle of a sound is read badly; with a little quiet before it, as at the beginning of any other phrase, it is read well.
   forget(t, lead = 0) {
-    if (!this.on) return; const s = Math.max(this.base + this.skip, Math.min(this.total, Math.round(t * RATE))), k = s - this.base, l = Math.round(lead * RATE); if (k <= 0) return; this.buf.copyWithin(l, k, this.n); for (let i = 0; i < l; i++) this.buf[i] = ((i * 7919) % 1000 / 1000 - 0.5) * 0.0006; this.n += l - k; this.base = s - l; this.skip = l; this.lastDecN = Math.max(0, this.lastDecN + l - k); this.text = ''; this.words = []; this.seq++; if (this.silentMs() > 60 && this.lastVoice < s + RATE * 0.1 || this.n - l < RATE * 0.06) { this.on = false; this.n = 0; this.rn = 0; this.paused = false; this.emit({ type: 'speech', on: false, utt: this.utt }); }
+    this.behind = false; if (!this.on) return; const s = Math.max(this.base + this.skip, Math.min(this.total, Math.round(t * RATE))), k = s - this.base, l = Math.round(lead * RATE); if (k <= 0) return; this.buf.copyWithin(l, k, this.n); for (let i = 0; i < l; i++) this.buf[i] = ((i * 7919) % 1000 / 1000 - 0.5) * 0.0006; this.n += l - k; this.base = s - l; this.skip = l; this.lastDecN = Math.max(0, this.lastDecN + l - k); this.text = ''; this.words = []; this.seq++; if (this.silentMs() > 60 && this.lastVoice < s + RATE * 0.1 || this.n - l < RATE * 0.06) { this.on = false; this.n = 0; this.rn = 0; this.paused = false; this.emit({ type: 'speech', on: false, utt: this.utt }); }
   }
-  // A very long phrase: its first part is settled, so that reading stays quick. It ends between two words, best of all where a sentence ends or a breath is taken, and keeps the words as they were just read, with everything around them.
+  // A very long phrase: its first part is settled, so that reading stays quick. It is divided between two words, where a sentence ends or where it is quietest, and keeps the words as they were just read, with everything around them.
+  // The last of the settled words stay in the sound: a word that is cut off at its beginning is read badly ("everything | thing from"). They are left out of what is read next (rest()).
   commit() {
-    const W = this.words, at = (i) => W[i].t - this.base / RATE, all = this.n / RATE; let k = 0, best = -1; for (let i = 1; i < W.length; i++) { if (at(i) < all * 0.4 || at(i) > all * 0.9) continue; const gap = W[i].t - W[i - 1].e + (/[.?!]$/.test(W[i - 1].w) ? 0.4 : /,$/.test(W[i - 1].w) ? 0.2 : 0); if (gap > best) { best = gap; k = i; } }
-    const t0 = this.base / RATE, cut = k ? this.gap(W[k - 1].e + 0.1, W[k].t + 0.04) : this.gap(t0 + all * 0.45, t0 + all * 0.85);
-    const text = (l) => l.map((q) => q.w).join(' '); this.emit({ type: 'commit', utt: this.utt, cut: this.cuts, text: text(W.slice(0, k)), words: W.slice(0, k), rest: text(W.slice(k)) }); this.forget(cut, this.o.lead); this.lastDecN = 0;
+    const W = this.words, all = (this.lastDecN || this.n) / RATE, t0 = this.base / RATE, loud = this.mean(), from = (i) => Math.max(i ? W[i - 1].e + 0.1 : 0, W[i].t - 0.12), quiet = (i) => { this.gap(from(i), W[i].t + 0.04); return Math.min(2, this.low / loud); };
+    let k = 0, best = -1e9; for (let i = 1; i < W.length; i++) { const at = (W[i].t - t0) / all; if (at < 0.4 || at > 0.9) continue; const v = (/[.?!]$/.test(W[i - 1].w) ? 0.5 : /,$/.test(W[i - 1].w) ? 0.25 : 0) - quiet(i); if (v > best) { best = v; k = i; } }
+    let m = k; while (m > 0 && W[k].t - W[m].t < this.o.keep) m--; const cut = k ? this.gap(from(m), W[m].t + 0.04) : this.gap(t0 + all * 0.45, t0 + all * 0.85);
+    const text = (l) => l.map((q) => q.w).join(' '); this.emit({ type: 'commit', utt: this.utt, cut: this.cuts, text: text(W.slice(0, k)), words: W.slice(0, k), rest: text(W.slice(k)) }); this.forget(cut, this.o.lead); this.over = m < k ? { last: same(W[k - 1].w), next: same(W[k].w), t: (W[k - 1].t + W[k].t) / 2 } : null; this.lastDecN = 0; this.paused = false; this.long = true; /* what is left is read once more in any case */
   }
+  // Without the words that are settled already. The same word can be read a moment earlier or later than before, so the two words at the border are compared as well.
+  rest(w) { const o = this.over; if (!o) return w; let j = 0; while (j < w.length && w[j].t < o.t) j++; if (o.last !== o.next) { if (w[j] && same(w[j].w) === o.last && w[j].t < o.t + 0.25 && !(j && same(w[j - 1].w) === o.last)) j++; else if (j && same(w[j - 1].w) === o.next && w[j - 1].t > o.t - 0.25) j--; } return w.slice(j); }
 
   // --- waiting for a name (wake.js). Until it is heard nobody is told anything: what is said meanwhile is read here, at the beginning of each phrase only, and forgotten.
   wait(names) { this.reset(); this.names = names; }
