@@ -40,7 +40,7 @@ Function un.slipWait
     ${endIf}
     ${if} $R0 = 1
       Call un.slipPart
-      Sleep 500
+      StrCpy $R2 0
     ${endIf}
     Push "${SLIP_WORK}"
     Call un.slipThere

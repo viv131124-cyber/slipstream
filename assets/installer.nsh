@@ -466,16 +466,13 @@
       StrCpy $CMDLINE "" ; so that the toolkit does not do it either, when somebody has added --delete-app-data
       ${if} $R7 == "ok"
       ${orIf} $R7 == "fallback"
-        StrCpy $R6 0 ; 1: it has been there
-        ${for} $R7 1 200
-          System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "slipstream-forget") p.R5 ?e'
+        ${for} $R7 1 200 ; until it says that it is done (un.slipPart)
+          System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "slipstream-forgotten") p.R5 ?e'
           Pop $R4
           ${if} $R5 <> 0
             System::Call 'kernel32::CloseHandle(p R5)'
-            StrCpy $R6 1
+            ${exitFor}
           ${elseIf} $R4 = 5 ; it is there, and belongs to somebody else
-            StrCpy $R6 1
-          ${elseIf} $R6 = 1
             ${exitFor}
           ${endIf}
           Sleep 100
@@ -500,10 +497,20 @@
 !ifdef BUILD_UNINSTALLER
   !macro slipAloneFunction
     Function un.slipPart ; in $R1: some or all
-      System::Call 'kernel32::CreateMutexW(p 0, i 0, w "slipstream-forget") p.R0'
       SetShellVarContext current
       !insertmacro slipForget "$R1"
-      Sleep 700 ; long enough to be seen by the one that waits
+      System::Call 'kernel32::CreateMutexW(p 0, i 0, w "slipstream-forgotten") p.R0'
+      Push $R3
+      ${for} $R3 1 100 ; it stays until the one with the rights of an administrator has gone on: that one may look for it late
+        Push "slipstream-uninstall"
+        Call un.slipThere
+        Pop $R2
+        ${if} $R2 = 0
+          ${exitFor}
+        ${endIf}
+        Sleep 100
+      ${next}
+      Pop $R3
       System::Call 'kernel32::CloseHandle(p R0)'
     FunctionEnd
     ; Only what belongs to this person, and nothing else: see above. Never with the rights of an administrator.
