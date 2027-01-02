@@ -3,4 +3,4 @@ const WORDS = 'hello everybody I wanted to tell you about the plan for the weeke
 const plain = (t) => t.toLowerCase().replace(/\b9(?::00)?\b/g, 'nine').replace(/[^a-z' ]+/g, ' ').split(/\s+/).filter(Boolean);
 // The fewest words that would have to be changed, added or taken away.
 const miss = (a, b) => { let p = [...Array(b.length + 1).keys()]; a.forEach((w, i) => { const c = [i + 1]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (w === b[j - 1] ? 0 : 1)); p = c; }); return p[b.length]; };
-module.exports = { WORDS, LAST: /\band read\W*$/i, score: (note) => { const want = plain(WORDS); return { n: want.length, bad: miss(want, plain(note)) }; } };
+module.exports = { WORDS, LAST: /\bthere and \w+\W*$/i, score: (note) => { const want = plain(WORDS); return { n: want.length, bad: miss(want, plain(note)) }; } };
