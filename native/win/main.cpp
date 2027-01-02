@@ -184,7 +184,7 @@ int main() {
     else if (op == "busy") { bool on = j["on"].yes(); if (on) { g_cancel = false; } g_agentBusy = on; W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "arm") { g_confirmArmed = j["on"].yes(); W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "ping") { W w; w.k("ok").v(true).k("t").v(nowMs()).k("user").v(nowMs() - g_lastUser); reply(id, w); }
-    else if (op == "held") { Key x; const bool down = keyOf(j["key"].str(), x) && (GetAsyncKeyState(x.vk) & 0x8000); W w; w.k("ok").v(true).k("down").v(down); reply(id, w); }  // is this key of our own shortcut still down?
+    else if (op == "held") { Key x; if (!keyOf(j["key"].str(), x)) fail(id, "no such key"); else { const bool down = (GetAsyncKeyState(x.vk) & 0x8000) != 0; W w; w.k("ok").v(true).k("down").v(down); reply(id, w); } }  // is this key of our own shortcut still down?
     else if (op == "apps") appsRun(id);
     else if (op == "quit") break;
     else if (op == "shot" || op == "reflex" || op == "watch" || op == "settle" || op == "screen" || op == "color" || op == "peek") g_eye.push(std::move(j));
