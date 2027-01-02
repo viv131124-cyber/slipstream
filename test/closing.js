@@ -32,10 +32,10 @@ async function closing(x, part) {
   await quiet(); must(!bad.length, `${bad.length} of ${rows.length} do not`); return `${rows.length} times`;
 }
 
-// Pressed again at once: an even number of times leaves it closed, an odd number open. Also while it is still opening.
+// Pressed again at once: an even number of times leaves it closed, an odd number open. Also while it is still opening. `keys.burst(times, gap, stay)`: without any pause in between; stay: Ctrl and Shift are held all the time.
 async function quickly(x) {
   const { until, sleep, must, keys } = x, { e, quiet } = tools(x), rows = [];
-  for (const [n, gap] of [[2, 60], [2, 180], [3, 120], [4, 90], [2, 20], [5, 150]]) { await quiet(); await sleep(300); for (let i = 0; i < n; i++) { await keys.short(70); await sleep(gap); } await sleep(1600); const want = n % 2 === 1, on = e().on_, seen = slip.overlay.isVisible(); rows.push(`${n} times, ${gap} ms apart: ${on === want && seen === want ? (on ? 'open' : 'closed') : `WRONG: on ${on}, seen ${seen}`}`); console.log('        ' + rows[rows.length - 1]); }
+  for (const [n, gap, how] of [[2, 60], [2, 180], [3, 120], [4, 90], [2, 20], [5, 150], [2, 10, 'in one go'], [3, 15, 'in one go'], [4, 40, 'in one go'], [2, 30, 'Ctrl and Shift held'], [3, 90, 'Ctrl and Shift held']]) { await quiet(); await sleep(300); if (how) await keys.burst(n, gap, /held/.test(how)); else for (let i = 0; i < n; i++) { await keys.short(70); await sleep(gap); } await sleep(1600); const want = n % 2 === 1, on = e().on_, seen = slip.overlay.isVisible(); rows.push(`${n} times, ${gap} ms apart${how ? ', ' + how : ''}: ${on === want && seen === want ? (on ? 'open' : 'closed') : `WRONG: on ${on}, seen ${seen}`}`); console.log('        ' + rows[rows.length - 1]); }
   await quiet(); void until; must(!rows.some((r) => /WRONG/.test(r)), rows.filter((r) => /WRONG/.test(r)).join('; ')); return rows.join('; ');
 }
 

@@ -55,8 +55,10 @@ class Updater {
   // version: this one; os: win or mac; busy: a session is on; able: may this copy be changed (says why not); put: puts it in; window: makes the small window; ready: the person has read the notice; told: something has changed; high: the small window is there or comes up, and has to be on top of everything
   constructor(o) { Object.assign(this, { first: 4000, patience: 1500, every: 4 * 3600000, soon: [60000, 300000, 900000], base: HOME, log() {}, told() {}, high() {}, ready: () => true, busy: () => false, able: async () => '', opt: {} }, o); this.s = { at: 'idle', does: 'update', version: '', was: this.version, news: [] }; this.tries = 0; this.win = null; }
   set(s) { Object.assign(this.s, s); const w = this.win, b = JSON.stringify(this.brief()); if (w && !w.isDestroyed()) w.webContents.send('ov', 'state', this.s); if (b !== this.last) { this.last = b; this.told(); } return this.s; }
-  start() { const w = readNote(this.dir); if (w) { this.log('update: it did not work:', w); this.missed = w; } tidy(this.dir, this.version, { log: this.log }).catch(() => {}); this.t = setTimeout(() => this.round(), this.first); return this; }
-  end() { clearTimeout(this.t); if (this.stop) this.stop.abort(); if (this.win && !this.win.isDestroyed()) this.win.destroy(); }
+  start() { const w = readNote(this.dir); if (w) { this.log('update: it did not work:', w); this.missed = w; } tidy(this.dir, this.version, { log: this.log }).catch(() => {}); this.begin(); return this; }
+  // Not before the person has read the notice: until then nothing goes over the network at all.
+  begin() { if (!this.t && !this.over && this.ready()) this.t = setTimeout(() => this.round(), this.first); }
+  end() { this.over = true; clearTimeout(this.t); if (this.stop) this.stop.abort(); if (this.win && !this.win.isDestroyed()) this.win.destroy(); }
   // Looks once: new, newest, net (not reached), bad (something there is not right).
   async look() {
     try {
@@ -75,7 +77,7 @@ class Updater {
   // --- the small window. It comes without taking the keyboard, never in the middle of a session, and goes out of the way when one begins.
   async up() { if (this.busy() || !this.ready()) { this.want = true; return; } this.want = false; const show = (w) => { if (this.busy()) this.want = true; else if (!w.isDestroyed() && !this.hidden) { w.showInactive(); this.high(); } }; if (this.win && !this.win.isDestroyed()) return show(this.win); const w = this.win = this.window(); this.high(); w.on('closed', () => { if (this.win !== w) return; this.win = null; this.cancel(); }); drawn(w, this.patience).then(() => show(w)); await w.loadURL(SHOWN).catch(() => {}); }
   hold() { if (this.win && !this.win.isDestroyed()) { this.win.hide(); this.want = true; } }
-  released() { if (this.want) { clearTimeout(this.wt); this.wt = setTimeout(() => this.want && this.up(), 1200); } }
+  released() { this.begin(); if (this.want) { clearTimeout(this.wt); this.wt = setTimeout(() => this.want && this.up(), 1200); } }
   cancel() { this.no = true; if (this.s.at === 'get' && this.stop) this.stop.abort(); if (/^(?:get|failed)$/.test(this.s.at)) this.set({ at: 'ask', got: 0 }); const w = this.win; this.win = null; this.want = false; if (w && !w.isDestroyed()) w.close(); }
   fail(why) { this.log('update: not installed:', why); this.set({ at: 'failed', why }); this.up(); }
   async go() {

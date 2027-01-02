@@ -54,9 +54,14 @@ struct Hooks {
     LASTINPUTINFO i{}; i.cbSize = sizeof i; if (!self || !GetLastInputInfo(&i)) return; const DWORD from = (LONG)(seenT - setT) > 0 ? seenT : setT; if ((LONG)(seenT - setT) > 0) waitT = 1000; if ((LONG)(i.dwTime - from) < 700 || GetTickCount() - setT < waitT) return;
     const bool again = (LONG)(seenT - setT) <= 0; waitT = again ? std::min<DWORD>(60000, waitT * 2) : 1000; self->set(); if (!again) g_out.json(W().k("ev").v("warn").k("what").v("Windows had switched off the watching of the keys: on again").done());
   }
+  // The person's shortcut. Windows reports it again and again while the keys are held, unless the one who asks for it says otherwise (MOD_NOREPEAT): so it is asked for here. It also arrives in front of a program with administrator rights, where the watcher above hears nothing.
+  // The new one is tried first: when another program has it, the one before stays ours.
+  enum : UINT { HOT = WM_APP + 7 }; static inline int hotId = 0; static inline WPARAM hotWhat = 0; static inline std::atomic<DWORD> app{0};
+  static void hot(WPARAM what, int id) { bool ok = hotId && what == hotWhat; if (!ok) { const int next = hotId == 1 ? 2 : 1; ok = RegisterHotKey(nullptr, next, HIWORD(what) | MOD_NOREPEAT, LOWORD(what)) != 0; if (ok) { if (hotId) UnregisterHotKey(nullptr, hotId); hotId = next; hotWhat = what; } } W w; w.k("ok").v(ok); if (!ok) w.k("err").v("another program has it"); g_out.json(w.k("id").v(id).done()); }
+  bool askHot(UINT mods, UINT key, int id) { for (int n = 0; n < 200; n++) { if (tid && PostThreadMessageW(tid, HOT, MAKEWPARAM(key, mods), id)) return true; Sleep(5); } return false; }  // right after the start there is nobody yet who takes it
   void start() {
     th = std::thread([this] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); tid = GetCurrentThreadId(); self = this; set(); SetTimer(nullptr, 0, 1000, check); HWINEVENTHOOK fh = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, front, 0, 0, WINEVENT_OUTOFCONTEXT);
-      if (!m || !k) g_out.json(W().k("ev").v("warn").k("what").v("input watching is not available").done()); MSG x; while (GetMessageW(&x, nullptr, 0, 0) > 0) { TranslateMessage(&x); DispatchMessageW(&x); } if (fh) UnhookWinEvent(fh); if (m) UnhookWindowsHookEx(m); if (k) UnhookWindowsHookEx(k); });
+      if (!m || !k) g_out.json(W().k("ev").v("warn").k("what").v("input watching is not available").done()); MSG x; while (GetMessageW(&x, nullptr, 0, 0) > 0) { if (!x.hwnd && x.message == HOT) hot(x.wParam, (int)x.lParam); else if (!x.hwnd && x.message == WM_HOTKEY) { if (app) AllowSetForegroundWindow(app);  /* Windows lets only the one come to the front that the person has just called, and that is this helper now */ g_out.json(W().k("ev").v("hotkey").done()); } else { TranslateMessage(&x); DispatchMessageW(&x); } } if (hotId) UnregisterHotKey(nullptr, hotId); if (fh) UnhookWinEvent(fh); if (m) UnhookWindowsHookEx(m); if (k) UnhookWindowsHookEx(k); });
   }
   void stop() { if (tid) PostThreadMessageW(tid, WM_QUIT, 0, 0); if (th.joinable()) th.join(); }
 };

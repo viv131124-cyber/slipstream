@@ -185,7 +185,7 @@ int main() {
     else if (op == "busy") { bool on = j["on"].yes(); if (on) { g_cancel = false; } g_agentBusy = on; W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "arm") { g_confirmArmed = j["on"].yes(); W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "ping") { W w; w.k("ok").v(true).k("t").v(nowMs()).k("user").v(nowMs() - g_lastUser); reply(id, w); }
-    else if (op == "held") { Key x; if (!keyOf(j["key"].str(), x)) fail(id, "no such key"); else { const bool down = (GetAsyncKeyState(x.vk) & 0x8000) != 0; W w; w.k("ok").v(true).k("down").v(down); reply(id, w); } }  // is this key of our own shortcut still down?
+    else if (op == "hotkey") { UINT mods = 0; Key x{}; std::string k = j["keys"].str(), m; for (size_t at; (at = k.find('+')) != std::string::npos && at + 1 < k.size(); k.erase(0, at + 1)) { m = k.substr(0, at); std::transform(m.begin(), m.end(), m.begin(), ::tolower); mods |= m == "control" ? MOD_CONTROL : m == "shift" ? MOD_SHIFT : m == "alt" ? MOD_ALT : m == "super" ? MOD_WIN : 0x8000; } if (!mods || (mods & 0x8000) || !keyOf(k, x)) fail(id, "no such shortcut"); else { g_hooks.app = (DWORD)j["app"].i(0); if (!g_hooks.askHot(mods, x.vk, id)) fail(id, "nobody listens"); } }  // the answer comes from there
     else if (op == "apps") appsRun(id);
     else if (op == "quit") break;
     else if (op == "shot" || op == "reflex" || op == "watch" || op == "settle" || op == "screen" || op == "color" || op == "peek") g_eye.push(std::move(j));

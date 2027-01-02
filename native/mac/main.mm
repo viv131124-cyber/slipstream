@@ -172,7 +172,6 @@ static void readApp() {
     else if (op == "arm") { g_confirmArmed = j["on"].yes(); W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "ping") { W w; w.k("ok").v(true).k("t").v(nowMs()).k("user").v(nowMs() - g_lastUser).k("watching").v((bool)g_watch.up); reply(id, w); }
     else if (op == "trust") { if (j.has("ask")) ask(j["ask"].str()); W w; w.k("ok").v(true); trust(w); reply(id, w); }
-    else if (op == "held") { Key x; if (!keyOf(j["key"].str(), x) || x.media >= 0 || x.dock) fail(id, "no such key"); else { const bool down = CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, x.code); W w; w.k("ok").v(true).k("down").v(down); reply(id, w); } }  // is this key of our own shortcut still down?
     else if (op == "apps") appsRun(id);
     else if (op == "quit") break;
     else if (op == "shot" || op == "reflex" || op == "watch" || op == "settle" || op == "screen" || op == "color" || op == "peek" || op == "first") g_eye.push(std::move(j));
