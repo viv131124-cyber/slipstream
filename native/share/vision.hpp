@@ -11,6 +11,8 @@
 #include <vector>
 
 struct Img { int w = 0, h = 0, stride = 0; std::vector<uint8_t> px; double t = 0; };  // BGRA, top-down
+// The part of an area that is on the picture. The picture can have become smaller since the area was worked out, when somebody changes the size of the screen.
+inline RECT inside(const RECT& r, const Img& m) { RECT o{std::max<LONG>(0, r.left), std::max<LONG>(0, r.top), std::min<LONG>(m.w, r.right), std::min<LONG>(m.h, r.bottom)}; return o.right > o.left && o.bottom > o.top ? o : RECT{0, 0, 0, 0}; }
 
 // A coarse picture of the screen used to tell "still changing" from "done". 160x90 cells, 4 samples each.
 struct Sig {
@@ -48,7 +50,7 @@ struct Moving {
 
 // Area-average downscale (keeps small text readable), BGRA -> BGR.
 inline void shrink(const Img& s, RECT c, int dw, int dh, std::vector<uint8_t>& out, int& stride) {
-  int cw = c.right - c.left, ch = c.bottom - c.top; stride = (dw * 3 + 3) & ~3; out.assign((size_t)stride * dh, 0);
+  c = inside(c, s); int cw = c.right - c.left, ch = c.bottom - c.top; dw = std::max(1, std::min(dw, 16384)); dh = std::max(1, std::min(dh, 16384)); stride = (dw * 3 + 3) & ~3; out.assign((size_t)stride * dh, 0); if (!cw || !ch) return;
   if (cw == dw && ch == dh) { for (int y = 0; y < dh; y++) { const uint8_t* p = &s.px[(size_t)(y + c.top) * s.stride + c.left * 4]; uint8_t* q = &out[(size_t)y * stride]; for (int x = 0; x < dw; x++, p += 4, q += 3) { q[0] = p[0]; q[1] = p[1]; q[2] = p[2]; } } return; }
   struct Span { int a, n; uint16_t w[10]; }; std::vector<Span> xs(dw);
   auto span = [](int i, int d, int src) { Span sp{}; double a = (double)i * src / d, b = (double)(i + 1) * src / d; sp.a = (int)a; int last = std::min(src - 1, (int)std::ceil(b) - 1); sp.n = std::min(10, last - sp.a + 1); int tot = 0; for (int k = 0; k < sp.n; k++) { double lo = std::max(a, (double)(sp.a + k)), hi = std::min(b, (double)(sp.a + k + 1)); sp.w[k] = (uint16_t)std::lround(256 * std::max(0.0, hi - lo) / (b - a)); tot += sp.w[k]; } sp.w[0] = (uint16_t)(sp.w[0] + 256 - tot); return sp; };

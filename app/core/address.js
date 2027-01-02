@@ -51,4 +51,15 @@ function siteOf(els = []) {
   return s.length ? { host: s[0].host, known: s.every((q) => q.known) } : null;
 }
 function site(e) { try { const u = new URL(/^https?:/i.test(e.v) ? e.v : 'https://' + e.v.replace(/^[^\w[]+/, '')); return { host: u.hostname, known: ours(parts(u.hostname)) && !BOX.test(u.hostname + u.pathname) }; } catch { return null; } }
-module.exports = { check, leads, parts, siteOf, BAR };
+// A link the way the system gets it: taken apart and put together again, so that nothing in it can turn into something else, such as one more word for the program that opens it. Of a letter only what belongs to a letter is kept: some mail programs would also take a file along. null: a link like that is not opened.
+const code = (s) => encodeURIComponent(s).replace(/['()*!~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()), plain = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+const mail = (s) => { const all = plain(s).split(/[,;]/).map((x) => (x.match(/<([^<>]*)>/) || [0, x])[1].trim()).filter(Boolean), ok = all.filter((x) => /^[^\s"<>\\:?&@/]+@[^\s"<>\\:?&@/]+$/.test(x)); return ok.length === all.length ? ok.map((x) => code(x).replace('%40', '@')).join(',') : null; };
+function link(t) {
+  const s = String(t).trim(), k = ((s.match(/^([a-z][a-z0-9+.-]+):/i) || [])[1] || '').toLowerCase(), only = (re) => (re.test(s) ? s : null);
+  if (k === 'http' || k === 'https') { try { const u = new URL(s); return u.hostname ? u.href.replace(/[\\^`{|}]/g, code) : null; } catch { return null; } }
+  if (k === 'mailto') { const at = s.indexOf('?'), to = mail(s.slice(7, at < 0 ? undefined : at)), q = []; if (to === null) return null; for (const f of at < 0 ? [] : s.slice(at + 1).split('&')) { const i = f.indexOf('='), n = plain(f.slice(0, Math.max(0, i))).toLowerCase(), v = f.slice(i + 1); if (/^(?:to|cc|bcc)$/.test(n)) { const w = mail(v); if (w) q.push(n + '=' + w); } else if (/^(?:subject|body)$/.test(n)) q.push(n + '=' + code(plain(v).replace(/\r?\n/g, n === 'body' ? '\r\n' : ' ').replace(/[^\P{C}\r\n]/gu, ''))); } return 'mailto:' + to + (q.length ? '?' + q.join('&') : ''); }
+  if (k === 'spotify') return 'spotify:' + s.slice(8).split(':').map((x) => code(plain(x))).join(':');
+  return only(/^ms-settings:[a-z0-9-]*$/i) || only(/^ms-windows-store:\/\/search\/\?query=[\w.%~-]*$/i) || only(/^x-apple\.systempreferences:[\w.-]*(?:\?[\w.-]*)?$/i) || only(/^macappstore:\/\/[\w.%~/?=&:+-]*$/i);
+}
+
+module.exports = { check, leads, link, parts, siteOf, BAR };

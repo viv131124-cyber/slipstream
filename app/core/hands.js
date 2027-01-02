@@ -1,6 +1,6 @@
 // Carries out actions, and keeps an up-to-date view of the screen ready so that nobody has to wait for one.
 const { listThings } = require('./prompt'); const { findOnScreen } = require('./intents'); const { resolvePlace, isIn, plain, base, BROWSER, FILER, folder } = require('./where'); const { seek } = require('./look'); const { norm, dist } = require('./words');
-const { chat, runs, START } = require('./guard'); const { MAC, key } = require('./os'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { chat, runs, START } = require('./guard'); const { link } = require('./address'); const { MAC, key } = require('./os'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Which thing on the screen is the search box of this app? Not the address bar of a browser, not the box in which a message is written, and not the search of Windows on the taskbar.
 const LOOKING = /\b(?:search|find|look for|filter|what do you want to (?:play|listen))|suchen|recherche|buscar|cerca|zoeken|pesquisar|поиск|بحث|खोज|搜索|検索|검색/i, ADDRESS = /address|web ?address|\burl\b|location bar/i, WRITING = /message|compose|reply|comment|write|chat with/i;
@@ -234,7 +234,7 @@ class Hands {
   // The same for something that is meant for the new window. It must not go anywhere else: not if nothing opened, and not if they stopped it meanwhile.
   async reach(must) { const p = this.pending, n = this.jobN; if (!this.halt) { let k; this.halt = { p: new Promise((r) => { k = r; }) }; this.halt.k = k; } const ok = await Promise.race([this.arrived(), this.halt.p]); if (this.jobN !== n || !this.alive) throw Object.assign(new Error('cancelled'), { quiet: true }); if (this.pending && this.pending !== p) return this.reach(must); if (!ok && must && (p.app || p.failed)) throw Object.assign(new Error((p.app ? p.app.name : 'that') + ' did not open'), { known: true }); }
   // Opens something. If that fails, what was meant for it is not done either.
-  async start(m) { const p = this.pending; if (p) p.target = m.target; try { const r = await this.req(m); this.arrived(); return r; } catch (e) { this.lost(p); throw e; } }
+  async start(m) { const p = this.pending; if (p) p.target = m.target; if (m.op === 'open' && /^[a-z][a-z0-9+.-]+:/i.test(m.target)) { const l = link(m.target); if (!l) { this.lost(p); throw Object.assign(new Error('that address is not right, so it is not opened'), { known: true }); } m = { ...m, target: l }; } try { const r = await this.req(m); this.arrived(); return r; } catch (e) { this.lost(p); throw e; } }
   lost(p) { if (!p || this.pending !== p) return; p.failed = true; p.come = Promise.resolve(false); setTimeout(() => { if (this.pending === p) this.pending = null; }, 4000); }
   // A place by its name, as the AI gives it: an app, a site, a folder or an address.
   async place(what) {

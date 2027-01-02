@@ -318,12 +318,21 @@
     !define MUI_PAGE_CUSTOMFUNCTION_SHOW slipPage
   !macroend
   !macro customFinishPage
+    Function slipOpen
+      ExecShell "open" "$0" "$1"
+    FunctionEnd
     Function StartApp
       StrCpy $1 ""
       ${if} ${isUpdated}
         StrCpy $1 "--updated"
       ${endif}
-      ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
+      System::Call 'user32::AllowSetForegroundWindow(i -1)' ; its window may come to the front
+      ${if} ${UAC_IsInnerInstance}
+        StrCpy $0 "$launchLink" ; the installer that they have started themselves opens it, so Slipstream gets the rights of that person and no more
+        !insertmacro UAC_AsUser_Call Function slipOpen ${UAC_SYNCREGISTERS}
+      ${else}
+        ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
+      ${endIf}
     FunctionEnd
     ; After an update that was started from Slipstream itself there is nothing left to choose: the last page stays away, and the new version opens.
     Function slipDone
@@ -442,9 +451,19 @@
     ${if} $slipHigh == 0
       !insertmacro slipForget "$R8"
     ${else}
-      ; With the rights of an administrator nothing is deleted in somebody's own folders: what looks like a folder there can lead anywhere. The same uninstaller does that once more with the rights of the person, and this one waits for it (un.slipAlone).
+      ; With the rights of an administrator nothing is deleted in somebody's own folders: what looks like a folder there can lead anywhere.
+      ; If the person has started the uninstaller without these rights, that one is still there and does it (un.slipWait). Otherwise it is started once more, by way of their desktop.
+      StrCpy $R3 0
+      ${GetParameters} $R7
+      ClearErrors
+      ${GetOptions} $R7 "/outer" $R5
+      ${ifNot} ${Errors}
+        System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${SLIP_ASK}$R8") p.R3'
+        StrCpy $R7 "ok"
+      ${else}
+        ${StdUtils.ExecShellAsUser} $R7 "$INSTDIR\${UNINSTALL_FILENAME}" "open" "/S /forget=$R8"
+      ${endIf}
       StrCpy $CMDLINE "" ; so that the toolkit does not do it either, when somebody has added --delete-app-data
-      ${StdUtils.ExecShellAsUser} $R7 "$INSTDIR\${UNINSTALL_FILENAME}" "open" "/S /forget=$R8"
       ${if} $R7 == "ok"
       ${orIf} $R7 == "fallback"
         StrCpy $R6 0 ; 1: it has been there
@@ -462,6 +481,9 @@
           Sleep 100
         ${next}
       ${endIf}
+      ${if} $R3 <> 0
+        System::Call 'kernel32::CloseHandle(p R3)'
+      ${endIf}
       ClearErrors
     ${endIf}
     ${if} $installMode == "all"
@@ -471,6 +493,13 @@
 !macroend
 !ifdef BUILD_UNINSTALLER
   !macro slipAloneFunction
+    Function un.slipPart ; in $R1: some or all
+      System::Call 'kernel32::CreateMutexW(p 0, i 0, w "slipstream-forget") p.R0'
+      SetShellVarContext current
+      !insertmacro slipForget "$R1"
+      Sleep 700 ; long enough to be seen by the one that waits
+      System::Call 'kernel32::CloseHandle(p R0)'
+    FunctionEnd
     ; Only what belongs to this person, and nothing else: see above. Never with the rights of an administrator.
     Function un.slipAlone
       Push $R0
@@ -480,10 +509,7 @@
       ${GetOptions} $R0 "/forget=" $R1
       ${ifNot} ${Errors}
         ${if} $slipHigh == 0
-          System::Call 'kernel32::CreateMutexW(p 0, i 0, w "slipstream-forget") p'
-          SetShellVarContext current
-          !insertmacro slipForget "$R1"
-          Sleep 700 ; long enough to be seen by the one that waits
+          Call un.slipPart
         ${endIf}
         SetErrorLevel 0
         Quit

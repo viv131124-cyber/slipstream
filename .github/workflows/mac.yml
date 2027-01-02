@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { contents: write }  # only to be able to see the unpublished packages
-    outputs: { app: '${{ steps.split.outputs.app }}', other: '${{ steps.split.outputs.other }}' }
+    outputs: { app: '${{ steps.split.outputs.app }}', other: '${{ steps.split.outputs.other }}', ear: '${{ steps.ear.outputs.key }}' }
     steps:
       - id: split
         env:
@@ -27,10 +27,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: steps.split.outputs.app != '[]'
         with: { persist-credentials: false, sparse-checkout: native }
+      - id: ear  # its name in the store; the machines get it from here, because Windows writes line ends in its own way
+        if: steps.split.outputs.app != '[]'
+        run: echo "key=ear-$(sha256sum native/models.json | cut -c1-40)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: store
         if: steps.split.outputs.app != '[]'
-        with: { path: models/ear, key: "ear-${{ hashFiles('native/models.json') }}", lookup-only: true, enableCrossOsArchive: true }
+        with: { path: models/ear, key: '${{ steps.ear.outputs.key }}', lookup-only: true, enableCrossOsArchive: true }
       - name: The speech model, out of a package
         if: steps.split.outputs.app != '[]' && steps.store.outputs.cache-hit != 'true'
         env: { GH_TOKEN: '${{ github.token }}' }
@@ -40,7 +43,7 @@ jobs:
           7z e setup.exe -oinside 'app-64.7z' -r > /dev/null; 7z x inside/app-64.7z -oinside 'resources/models/ear/*' > /dev/null; mkdir -p models; mv inside/resources/models/ear models/ear; node native/models.js models/ear
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         if: steps.split.outputs.app != '[]' && steps.store.outputs.cache-hit != 'true'
-        with: { path: models/ear, key: "ear-${{ hashFiles('native/models.json') }}", enableCrossOsArchive: true }
+        with: { path: models/ear, key: '${{ steps.ear.outputs.key }}', enableCrossOsArchive: true }
 
   test:  # the packages, and the helper on its own: nothing but our own code
     needs: before
@@ -117,7 +120,7 @@ jobs:
       - name: The hands and eyes
         run: node native/build.js mac
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with: { path: models/ear, key: "ear-${{ hashFiles('native/models.json') }}", fail-on-cache-miss: true, enableCrossOsArchive: true }
+        with: { path: models/ear, key: '${{ needs.before.outputs.ear }}', fail-on-cache-miss: true, enableCrossOsArchive: true }
       - name: What the app itself needs
         run: |
           npm ci --ignore-scripts --no-audit --no-fund

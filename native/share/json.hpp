@@ -1,5 +1,6 @@
 // Small JSON reader/writer for the pipe protocol. Input always comes from our own app, but it is still parsed defensively.
 #pragma once
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <cstdint>
 
 struct Json {
@@ -16,7 +18,7 @@ struct Json {
   const Json& at(size_t i) const { static const Json none; return i < a.size() ? a[i] : none; }
   bool has(const char* k) const { return o.count(k) > 0 && o.at(k).t != Null; }
   double num(double d = 0) const { return t == Num ? n : d; }
-  int i(int d = 0) const { return t == Num ? (int)std::lround(n) : d; }
+  int i(int d = 0) const { return t == Num && n == n ? (int)std::lround(std::max(-1e9, std::min(1e9, n))) : d; }  // two of them always fit into an int together, so that no corner of an area runs over
   bool yes(bool d = false) const { return t == Bool ? b : d; }
   const std::string& str() const { static const std::string e; return t == Str ? s : e; }
 };
@@ -45,8 +47,8 @@ struct JsonParser {
           case 'n': out += '\n'; break; case 't': out += '\t'; break; case 'r': out += '\r'; break;
           case 'b': out += '\b'; break; case 'f': out += '\f'; break;
           case 'u': { uint32_t v; if (!hex4(v)) { ok = false; return out; }
-            if (v >= 0xD800 && v < 0xDC00 && e - p >= 6 && p[0] == '\\' && p[1] == 'u') { p += 2; uint32_t w; if (!hex4(w)) { ok = false; return out; } v = 0x10000 + ((v - 0xD800) << 10) + (w - 0xDC00); }
-            utf8(out, v); break; }
+            if (v >= 0xD800 && v < 0xDC00 && e - p >= 6 && p[0] == '\\' && p[1] == 'u') { p += 2; uint32_t w; if (!hex4(w)) { ok = false; return out; } if (w >= 0xDC00 && w < 0xE000) v = 0x10000 + ((v - 0xD800) << 10) + (w - 0xDC00); else p -= 6; }
+            utf8(out, v >= 0xD800 && v < 0xE000 ? 0xFFFD : v); break; }
           default: out += c;
         }
       } else out += *p++;

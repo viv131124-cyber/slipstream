@@ -84,6 +84,7 @@ struct Eye {
     while (nowMs() < end) {
       if (stopped()) { why = "stopped"; break; } Json q2; while (g_eye.steal([](Json& x) { auto& o = x["op"].str(); return o == "shot" || o == "peek" || o == "color"; }, q2)) run(q2);  // someone wants to see the screen meanwhile
       int r = cap.grab(first ? 0 : 8); if (r < 0) { why = "no picture"; break; } if (r == 0 && !first && nowMs() - tHit < 120) { if (!cap.dxgi) waitMs(1); continue; } first = false; if (!cap.cur.w) continue; seenT = cap.cur.t;
+      if (cap.cur.w != full.right || cap.cur.h != full.bottom) { why = "the screen has another size now"; break; }  // the places that were given do not fit any more
       findBlobs(cap.cur, q, bl); if (bl.empty()) { if (r == 0) waitMs(2); continue; } Blob b = bl[0]; if (q.nearest && prev.x > -9999) for (auto& x : bl) { auto d = [&](Blob& z) { double dx = z.cx() - prev.x, dy = z.cy() - prev.y; return dx * dx + dy * dy; }; if (d(x) < d(b)) b = x; }
       int x = b.cx(), y = b.cy(); bool again = std::abs(x - prev.x) < 6 && std::abs(y - prev.y) < 6; if (again && nowMs() - prevT < 180) continue;  // same target: give the app time to react before trying again
       if (q.gapMs > 0 && nowMs() - tHit < q.gapMs) continue; int sx = a.left + x, sy = a.top + y; if (isOwn(WindowFromPoint({sx, sy}))) { prev = {x, y}; prevT = nowMs(); continue; }  // that would press our own buttons
