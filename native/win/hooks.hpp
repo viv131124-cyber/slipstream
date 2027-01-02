@@ -10,7 +10,7 @@ inline bool overUs(POINT p) { std::lock_guard<std::mutex> l(g_boxM); for (auto& 
 inline void noteFront(HWND h); inline int keepOnTop();
 
 struct Hooks {
-  std::thread th; DWORD tid = 0; HHOOK m = nullptr, k = nullptr; static inline POINT last{-1, -1}; static inline double moved = 0, movedT = 0, lastEsc = 0; static inline bool tabDown = false, escDown = false;
+  std::thread th; DWORD tid = 0; HHOOK m = nullptr, k = nullptr; static inline POINT last{-1, -1}; static inline double moved = 0, movedT = 0, lastEsc = 0, lastEscAt = 0; static inline bool tabDown = false, escDown = false;
   static inline int held = 0, count = 0; static inline double downT = -1e9, dragT = 0; static inline POINT downP{-1, -1};  /* the buttons that went down on something of ours, and how often in a row */
   static int button(WPARAM w) { return w == WM_LBUTTONDOWN || w == WM_LBUTTONUP ? 1 : w == WM_RBUTTONDOWN || w == WM_RBUTTONUP ? 2 : w == WM_MBUTTONDOWN || w == WM_MBUTTONUP ? 4 : 0; }
   static void press(const char* what, POINT p) { g_out.json(W().k("ev").v("press").k("what").v(what).k("x").v((int)p.x).k("y").v((int)p.y).k("n").v(std::max(1, count)).done()); }
@@ -39,7 +39,7 @@ struct Hooks {
         if (e->vkCode == VK_TAB && g_confirmArmed && !(GetAsyncKeyState(VK_MENU) & 0x8000)) { if (down && !tabDown) { tabDown = true; g_out.json(W().k("ev").v("tab").done()); } if (!down) tabDown = false; return 1; }  // this Tab answers us, not the app
         if (e->vkCode == VK_TAB && tabDown && !down) { tabDown = false; return 1; }
         if (e->vkCode == VK_ESCAPE && !down && escDown) { escDown = false; return 1; } if (e->vkCode == VK_ESCAPE && down && escDown) return 1;  // the rest of an Esc that answered us
-        if (down && e->vkCode == VK_ESCAPE) { const bool ours = g_confirmArmed; double t = nowMs(); bool twice = t - lastEsc < 1000; lastEsc = twice ? 0 : t; if (twice) { stopAll(); g_agentBusy = false; } g_out.json(W().k("ev").v("esc").k("twice").v(twice).done()); if (ours) { escDown = true; return 1; } }  // "Esc to skip" must not also close the draft behind it
+        if (down && e->vkCode == VK_ESCAPE) { const bool ours = g_confirmArmed; const DWORD ago = GetTickCount() - e->time; const double t = nowMs(), late = ago < 5000 ? ago : 0, at = t - late; /* on a busy computer the news of a key comes late, and two presses would seem to lie further apart than they do: Windows notes when it was pressed */ const bool twice = t - lastEsc < 1000 || at - lastEscAt < 1000; lastEsc = twice ? 0 : t; lastEscAt = twice ? 0 : at; if (twice) { stopAll(); g_agentBusy = false; } g_out.json(W().k("ev").v("esc").k("twice").v(twice).k("late").v((int)late).done()); if (ours) { escDown = true; return 1; } }  // "Esc to skip" must not also close the draft behind it
         else if (down && e->vkCode != VK_LCONTROL && e->vkCode != VK_RCONTROL && e->vkCode != VK_LSHIFT && e->vkCode != VK_RSHIFT && e->vkCode != VK_LMENU && e->vkCode != VK_RMENU && e->vkCode != VK_LWIN && e->vkCode != VK_RWIN && !aside(e->vkCode) && !isOwn(GetForegroundWindow())) user("key");
       }
     }

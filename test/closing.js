@@ -27,7 +27,7 @@ async function closing(x, part) {
   const ways = { 'Esc Esc': () => keys.twice(110), 'a slow Esc Esc': () => keys.twice(600), 'the shortcut': () => keys.short(90), 'the shortcut, held for a second': () => keys.short(1000), 'the mouse': () => click(e().mode === 'text' ? '#close' : '#stop') };
   const rows = [], bad = [];
   for (const [s, get] of Object.entries(states).filter((_, i) => i % 3 === part)) for (const [w, press] of Object.entries(ways)) {
-    await quiet(); let why = '', ms = 0; try { await get(); } catch (err) { why = 'could not be tried: ' + err.message.slice(0, 160); } if (!why) ({ why, ms } = await closes(press)); rows.push(`${s} · ${w}: ${why || `closed after ${ms} ms`}`); console.log('        ' + rows[rows.length - 1]); if (why) bad.push(rows[rows.length - 1]);
+    let why = '', ms = 0; for (let k = 0; k < 2; k++) { await quiet(); why = ''; try { await get(); } catch (err) { why = 'could not be tried: ' + err.message.slice(0, 160); } if (!why) ({ why, ms } = await closes(press)); /* a few minutes after the start of a test machine Edge opens a page of its own in front of everything, and that one gets the keys then */ const other = why && !k && (await require('./win/lib').test.others().catch(() => '')); if (!other) break; console.log(`        "${other}" had opened by itself, so this runs once more: ${s} · ${w}: ${why}`); } rows.push(`${s} · ${w}: ${why || `closed after ${ms} ms`}`); console.log('        ' + rows[rows.length - 1]); if (why) bad.push(rows[rows.length - 1]);
   }
   await quiet(); must(!bad.length, `${bad.length} of ${rows.length} do not`); return `${rows.length} times`;
 }

@@ -1,6 +1,7 @@
 // Watches for the person's own mouse and keyboard, so that they always win over the agent.
 // Nothing typed is recorded or reported: only "the person did something", Esc, and Tab while a question is open.
 #pragma once
+#include <mach/mach_time.h>
 #include "common.hpp"
 #include "apps.hpp"
 
@@ -10,8 +11,11 @@ inline bool overUs(POINT p) { std::lock_guard<std::mutex> l(g_boxM); for (auto& 
 // The same for a window of ours that is no drawing.
 inline bool isOurs(POINT p) { if (overUs(p)) return true; const uint32_t id = hitAt(p); return id && pidOfWindow(id) == g_us; }
 
+// How long ago was it pressed? On a busy computer the news of a key comes late, and two presses of Esc would seem to lie further apart than they do. macOS notes the moment in the event: in nanoseconds or in ticks of its clock, depending on who made the event.
+inline double lateBy(CGEventRef e) { const uint64_t s = CGEventGetTimestamp(e); if (!s) return 0; static const mach_timebase_info_data_t b = [] { mach_timebase_info_data_t x{}; mach_timebase_info(&x); return x; }(); const double n = nowMs(); for (const double t : {(double)s / 1e6, (double)s * b.numer / b.denom / 1e6}) if (n - t > -50 && n - t < 5000) return std::max(0.0, n - t); return 0; }
+
 struct Watch {
-  std::thread th; CFRunLoopRef loop = nullptr; CFMachPortRef tap = nullptr, out = nullptr; std::atomic<bool> up{false}, over{false}; POINT last{-1, -1}; bool had = false; double moved = 0, movedT = 0, lastEsc = 0; bool tabDown = false, escDown = false; int held = 0; double dragT = 0;  /* the buttons that went down on something of ours */
+  std::thread th; CFRunLoopRef loop = nullptr; CFMachPortRef tap = nullptr, out = nullptr; std::atomic<bool> up{false}, over{false}; POINT last{-1, -1}; bool had = false; double moved = 0, movedT = 0, lastEsc = 0, lastEscAt = 0; bool tabDown = false, escDown = false; int held = 0; double dragT = 0;  /* the buttons that went down on something of ours */
 
   void user(const char* kind) {
     const double t = nowMs(); g_lastUser = t; if (*kind == 'k' || *kind == 'c') g_lastHit = t; if (!g_agentBusy) return; stopAll(); g_agentBusy = false;  // stop at once, here, without waiting for the app
@@ -34,7 +38,7 @@ struct Watch {
         if (ours) return e; const bool down = t == kCGEventKeyDown; const int64_t k = CGEventGetIntegerValueField(e, kCGKeyboardEventKeycode); const CGEventFlags f = CGEventGetFlags(e); const bool mods = f & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate);
         if (k == 48 && g_confirmArmed && !mods) { if (down && !tabDown) { tabDown = true; g_out.json(W().k("ev").v("tab").done()); } if (!down) tabDown = false; return nullptr; }  // this Tab answers us, not the app
         if (k == 48 && tabDown && !down) { tabDown = false; return nullptr; } if (k == 53 && !down && escDown) { escDown = false; return nullptr; } if (k == 53 && down && escDown) return nullptr;  // the rest of an Esc that answered us
-        if (down && k == 53) { if (CGEventGetIntegerValueField(e, kCGKeyboardEventAutorepeat)) return e; const bool answer = g_confirmArmed; const double n = nowMs(); const bool twice = n - lastEsc < 1000; lastEsc = twice ? 0 : n; if (twice) { stopAll(); g_agentBusy = false; } g_out.json(W().k("ev").v("esc").k("twice").v(twice).done()); if (answer) { escDown = true; return nullptr; } }  // "Esc to skip" must not also close the draft behind it
+        if (down && k == 53) { if (CGEventGetIntegerValueField(e, kCGKeyboardEventAutorepeat)) return e; const bool answer = g_confirmArmed; const double n = nowMs(), late = lateBy(e), at = n - late; const bool twice = n - lastEsc < 1000 || at - lastEscAt < 1000; lastEsc = twice ? 0 : n; lastEscAt = twice ? 0 : at; if (twice) { stopAll(); g_agentBusy = false; } g_out.json(W().k("ev").v("esc").k("twice").v(twice).k("late").v((int)late).done()); if (answer) { escDown = true; return nullptr; } }  // "Esc to skip" must not also close the draft behind it
         else if (down && !g_barKeys) user("key"); return e;
       }
       default: return e;

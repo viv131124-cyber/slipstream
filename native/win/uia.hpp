@@ -152,8 +152,27 @@ struct Focus {
       if (takesText(f.p) && (!same || PtInRect(&q, p))) return 1; if (nowMs() - t0 > most) return same && text ? 0 : -1; waitMs(12);
     } return -1;
   }
+  // Is the keyboard on something that takes no letters: a button of the toolbar, a list, or only the window itself?
+  bool onKnob() {
+    Com<IUIAutomationElement> f; CONTROLTYPEID t = 0; if (!a || FAILED(a->GetFocusedElement(f.out())) || !f || FAILED(f->get_CurrentControlType(&t))) return false;
+    for (long k : {UIA_WindowControlTypeId, UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_MenuControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuItemControlTypeId, UIA_ToolBarControlTypeId, UIA_TabControlTypeId, UIA_TabItemControlTypeId, UIA_ListItemControlTypeId, UIA_CheckBoxControlTypeId, UIA_RadioButtonControlTypeId, UIA_HyperlinkControlTypeId}) if (t == k) return true; return false;
+  }
+  // An editor has one large field for text. Puts the keyboard there.
+  bool intoEditor() {
+    HWND fg = GetForegroundWindow(); RECT w{}; if (!a || !fg || isOwn(fg) || !GetWindowRect(fg, &w)) return false; Com<IUIAutomationCondition> c[2], both; const long kinds[2] = {UIA_DocumentControlTypeId, UIA_EditControlTypeId}; for (int i = 0; i < 2; i++) { VARIANT v; VariantInit(&v); v.vt = VT_I4; v.lVal = kinds[i]; if (FAILED(a->CreatePropertyCondition(UIA_ControlTypePropertyId, v, c[i].out()))) return false; }
+    Com<IUIAutomationElement> root, best; Com<IUIAutomationElementArray> l; if (FAILED(a->CreateOrCondition(c[0].p, c[1].p, both.out())) || FAILED(a->ElementFromHandle(fg, root.out())) || !root || FAILED(root->FindAll(TreeScope_Descendants, both.p, l.out())) || !l) return false;
+    int n = 0; l->get_Length(&n); double most = 0.3 * (w.right - w.left) * (w.bottom - w.top); for (int i = 0; i < std::min(n, 40); i++) { Com<IUIAutomationElement> e; RECT r{}; BOOL on = FALSE; if (FAILED(l->GetElement(i, e.out())) || !e || FAILED(e->get_CurrentBoundingRectangle(&r)) || FAILED(e->get_CurrentIsEnabled(&on)) || !on) continue; const double s = double(r.right - r.left) * (r.bottom - r.top); if (s > most && takesText(e.p)) { most = s; std::swap(best.p, e.p); } }
+    return best && SUCCEEDED(best->SetFocus());
+  }
   // A program that has just been opened shows its window before it can take any text. Waits for that, so that the first letters are not lost; programs that never say so get them after `most` ms.
-  void ready(double most) { double t0 = nowMs(); while (!stopped() && !writable() && nowMs() - t0 < most) waitMs(20); }
+  // The Notepad of Windows 11 can need several seconds when it is started for the very first time on a PC, and until then the keyboard is on a button of its toolbar: letters would be lost there, and the space bar would press it. So the keyboard is put into the large field for text as soon as there is one, and Notepad, which always has one, is waited for longer.
+  // Says how long it took, and whether it had to help.
+  std::pair<double, bool> ready(double most) {
+    const double t0 = nowMs(); double look = most / 2, end = most; bool helped = false; while (!stopped() && !writable()) {
+      const double t = nowMs() - t0; if (t >= look) { look = t + 300; wchar_t c[32] = L""; GetClassNameW(GetForegroundWindow(), c, 32); if (!wcscmp(c, L"Notepad")) end = 10000; if (onKnob() && intoEditor()) { if (!helped) end = std::max(end, t + 1000); helped = true; } if (nowMs() - t0 >= end) break; }
+      waitMs(20);
+    } return {nowMs() - t0, helped};
+  }
   // What is at this point? The innermost thing there may only be the words on a button, so it looks at what is around it too.
   bool at(POINT p, Elem& o) {
     Com<IUIAutomationElement> e; if (!a || FAILED(a->ElementFromPoint(p, e.out())) || !e) return false; Com<IUIAutomationTreeWalker> w; a->get_ControlViewWalker(w.out()); IUIAutomationElement* c = e.p; c->AddRef(); bool got = false;
