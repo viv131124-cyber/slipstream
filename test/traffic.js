@@ -14,4 +14,10 @@ function faults(t, names) {
   for (const n of ['the installer', 'before "I understand"', 'while it listens', 'it is closed']) { const l = t.at(n); if (l.length) bad.push(`${n}: ${l.join(', ')}`); } const idle = t.at('after "I understand", nothing to do').filter((h) => !/^github\.com:443$|githubusercontent\.com:443$|number of a name/.test(h)); if (idle.length) bad.push('with nothing to do: ' + idle.join(', '));
   /* without these two nothing would be proven: the looking itself has to work */ if (!t.at('after "I understand", nothing to do').some((h) => /^github\.com/.test(h))) bad.push('the question for a new version was not seen'); if (!t.at('a key is put in').some((h) => /^api\.anthropic\.com:443$/.test(h))) bad.push('the key was not tried at api.anthropic.com, or that was not seen'); return bad;
 }
-module.exports = { LIST, NAMES, table, faults };
+// For the part in which it listens: a microphone made of a file. 0.8 s of a quiet room, then the words (16 bit, 16 kHz), then 9 s of a quiet room.
+function microphone(words, file) {
+  const fs = require('fs'), b = fs.readFileSync(words), at = b.indexOf('data') + 8, n = (b.length - at) >> 1, x = new Int16Array(12800 + n + 144000), o = Buffer.alloc(44 + x.length * 2); for (let i = 0; i < x.length; i++) x[i] = (Math.random() - 0.5) * 50; for (let i = 0; i < n; i++) x[12800 + i] += b.readInt16LE(at + i * 2) * 0.8;
+  o.write('RIFF', 0); o.writeUInt32LE(36 + x.length * 2, 4); o.write('WAVEfmt ', 8); o.writeUInt32LE(16, 16); o.writeUInt16LE(1, 20); o.writeUInt16LE(1, 22); o.writeUInt32LE(16000, 24); o.writeUInt32LE(32000, 28); o.writeUInt16LE(2, 32); o.writeUInt16LE(16, 34); o.write('data', 36); o.writeUInt32LE(x.length * 2, 40); for (let i = 0; i < x.length; i++) o.writeInt16LE(x[i], 44 + i * 2); fs.writeFileSync(file, o);
+}
+const SPOKEN = 'open notepad and type hello world', MIC = (file) => ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${file}%noloop`];
+module.exports = { LIST, NAMES, table, faults, microphone, SPOKEN, MIC };
