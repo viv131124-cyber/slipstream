@@ -8,21 +8,54 @@ on:
       only: { description: part of a test name, required: false }
       tag: { description: a name to find this run by, required: false }
       grid: { description: seconds for the click grid, default: '60' }
-permissions: { contents: write }  # only to be able to see the unpublished test build
-env: { GH_TOKEN: '${{ github.token }}', ONLY: '${{ inputs.only }}', GRID: "${{ inputs.grid || '60' }}", OUT: 'out' }
+permissions: {}
+env: { ONLY: '${{ inputs.only }}', GRID: "${{ inputs.grid || '60' }}", OUT: 'out' }
 jobs:
-  test:
+  # Splits the parts in two. What runs other people's packages (the app with everything it is made of) gets no rights in this repository at all. It only needs the speech model, which waits for it in GitHub's own store.
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write }  # only to be able to see the unpublished packages
+    outputs: { app: '${{ steps.split.outputs.app }}', other: '${{ steps.split.outputs.other }}' }
+    steps:
+      - id: split
+        env:
+          PARTS: ${{ inputs.parts || '[{"os":"macos-latest","what":"helper"},{"os":"macos-latest","what":"app-1"},{"os":"macos-latest","what":"app-2"},{"os":"macos-latest","what":"app-3"},{"os":"macos-latest","what":"dmg"},{"os":"macos-15","what":"helper"}]' }}
+        run: |
+          echo "app=$(jq -c '[.[] | select(.what | test("^(app|ear|lab)"))]' <<< "$PARTS")" >> "$GITHUB_OUTPUT"
+          echo "other=$(jq -c '[.[] | select(.what | test("^(app|ear|lab)") | not)]' <<< "$PARTS")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: steps.split.outputs.app != '[]'
+        with: { persist-credentials: false, sparse-checkout: native }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: store
+        if: steps.split.outputs.app != '[]'
+        with: { path: models/ear, key: "ear-${{ hashFiles('native/models.json') }}", lookup-only: true, enableCrossOsArchive: true }
+      - name: The speech model, out of a package
+        if: steps.split.outputs.app != '[]' && steps.store.outputs.cache-hit != 'true'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          url=$(curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30" | jq -r '[.[] | select(.name == "Test build") | .assets[] | select(.name == "Slipstream-Setup.exe")][0].url')
+          curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -o setup.exe "$url"
+          7z e setup.exe -oinside 'app-64.7z' -r > /dev/null; 7z x inside/app-64.7z -oinside 'resources/models/ear/*' > /dev/null; mkdir -p models; mv inside/resources/models/ear models/ear; node native/models.js models/ear
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.split.outputs.app != '[]' && steps.store.outputs.cache-hit != 'true'
+        with: { path: models/ear, key: "ear-${{ hashFiles('native/models.json') }}", enableCrossOsArchive: true }
+
+  test:  # the packages, and the helper on its own: nothing but our own code
+    needs: before
+    if: needs.before.outputs.other != '[]'
     name: ${{ matrix.what }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(inputs.parts || '[{"os":"macos-latest","what":"helper"},{"os":"macos-latest","what":"app-1"},{"os":"macos-latest","what":"app-2"},{"os":"macos-latest","what":"app-3"},{"os":"macos-latest","what":"dmg"},{"os":"macos-15","what":"helper"}]') }}
+    permissions: { contents: write }  # only to be able to see the unpublished packages: see the one step that has the key
+    env: { WHAT: '${{ matrix.what }}' }
+    strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.before.outputs.other) }}" } }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: 24, cache: "${{ (startsWith(matrix.what, 'app') || matrix.what == 'lab') && 'npm' || '' }}" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
       - name: This Mac
         run: |
           sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysDataType | sed -n 1,30p; csrutil status || true; ls /Applications | tr '\n' ' '; echo
@@ -37,11 +70,13 @@ jobs:
         run: node test/mac/tcc.js
       - name: Get the disk image
         if: matrix.what != 'helper' && matrix.what != 'tcc'
+        env: { GH_TOKEN: '${{ github.token }}' }  # the only step that has it
         run: |
           mkdir -p setup; get() { f=$1; list=$(curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30") || return 1
             read -r url size <<< "$(echo "$list" | python3 -c "import json,sys; a=[x for r in json.load(sys.stdin) if r['name']=='Test build' for x in r['assets'] if x['name']==sys.argv[1] and x['state']=='uploaded'][0]; print(a['url'], a['size'])" "$f" 2>/dev/null)"; [ -n "$url" ] || return 1
             curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -o "setup/$f" "$url" || return 1; [ "$(stat -f %z "setup/$f")" = "$size" ]; }
-          for n in Slipstream.dmg ${{ matrix.what == 'older' && 'Slipstream-Old-Mac.dmg' || matrix.what == 'key' && 'Slipstream-Old-100.dmg' || matrix.what == 'selfupdate' && 'Slipstream-Before.dmg update.json' || matrix.what == 'selfupdate100' && 'Slipstream-Old-100.dmg update.json' || '' }}; do for i in $(seq 1 20); do get $n && break; [ $i = 20 ] && { echo 'the disk image could not be fetched'; exit 1; }; echo 'it is just being replaced, trying again'; sleep 15; done; echo "$n: $(stat -f %z setup/$n) bytes"; done
+          case $WHAT in older) more=Slipstream-Old-Mac.dmg;; key) more=Slipstream-Old-100.dmg;; selfupdate) more='Slipstream-Before.dmg update.json';; selfupdate100) more='Slipstream-Old-100.dmg update.json';; *) more='';; esac
+          for n in Slipstream.dmg $more; do for i in $(seq 1 20); do get $n && break; [ $i = 20 ] && { echo 'the disk image could not be fetched'; exit 1; }; echo 'it is just being replaced, trying again'; sleep 15; done; echo "$n: $(stat -f %z setup/$n) bytes"; done
       - name: The disk image
         if: matrix.what == 'dmg'
         run: node test/mac/dmg.js setup/Slipstream.dmg
@@ -57,18 +92,43 @@ jobs:
       - name: Version 1.0.0 gets this one by itself
         if: matrix.what == 'selfupdate100'
         run: node test/mac/selfupdate.js setup/Slipstream-Old-100.dmg setup
-      - name: What the app itself needs
-        if: startsWith(matrix.what, 'app') || matrix.what == 'lab'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }
+
+  app:  # everything together, with all the packages it is made of
+    needs: before
+    if: needs.before.outputs.app != '[]'
+    name: ${{ matrix.what }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions: { contents: read }
+    env: { WHAT: '${{ matrix.what }}' }
+    strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.before.outputs.app) }}" } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - name: This Mac
         run: |
-          npm ci --no-audit --no-fund
-          hdiutil attach setup/Slipstream.dmg -nobrowse -readonly -mountpoint /tmp/slip-disk >/dev/null; mkdir -p models; ditto /tmp/slip-disk/Slipstream.app/Contents/Resources/models/ear models/ear; hdiutil detach /tmp/slip-disk >/dev/null
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysDataType | sed -n 1,30p; csrutil status || true; ls /Applications | tr '\n' ' '; echo
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access where service in ('kTCCServiceAccessibility','kTCCServiceScreenCapture','kTCCServicePostEvent','kTCCServiceListenEvent') order by 1,2" || true
+      - name: The hands and eyes
+        run: node native/build.js mac
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with: { path: models/ear, key: "ear-${{ hashFiles('native/models.json') }}", fail-on-cache-miss: true, enableCrossOsArchive: true }
+      - name: What the app itself needs
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node native/models.js
       - name: The whole app
         if: startsWith(matrix.what, 'app')
         run: |
-          part='${{ matrix.what }}'; npx electron test/mac/app.js "${part#app-}/3"
+          npx electron test/mac/app.js "${WHAT#app-}/3"
       - name: Measuring
         if: matrix.what == 'lab'
         run: LAB=1 npx electron test/mac/app.js 1/1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }

@@ -5,15 +5,29 @@
 !macro customHeader
   BrandingText "sideways.site"
   !include "${BUILD_RESOURCES_DIR}\older.nsh"
+  !ifdef BUILD_UNINSTALLER
+    !insertmacro slipAloneFunction
+  !endif
 !macroend
 
 ; Closing what runs and putting older versions away works without PowerShell: see older.nsh.
 !ifndef BUILD_UNINSTALLER
+  !macro preInit
+    !insertmacro slipHold ""
+  !macroend
   !macro customCheckAppRunning
     !include "${BUILD_RESOURCES_DIR}\older-hook.nsh"
   !macroend
+  !macro customInstall
+    ; For everyone the uninstaller starts right in the folder for programs, where nobody can exchange it, and not from a copy: see rights-hook.nsh.
+    ${if} $installMode == "all"
+      WriteRegStr HKLM "${UNINSTALL_REGISTRY_KEY}" UninstallString '"$INSTDIR\${UNINSTALL_FILENAME}" /allusers _?=$INSTDIR'
+      WriteRegStr HKLM "${UNINSTALL_REGISTRY_KEY}" QuietUninstallString '"$INSTDIR\${UNINSTALL_FILENAME}" /allusers /S _?=$INSTDIR'
+    ${endIf}
+  !macroend
 !else
   !macro customCheckAppRunning
+    Call un.slipAlone
     Call un.slipStop
   !macroend
 
@@ -35,7 +49,11 @@
       SetOutPath $TEMP
       RMDir /r $INSTDIR
     ${else}
-      SetOutPath $TEMP
+      ${if} $installMode == "all"
+        SetOutPath $WINDIR
+      ${else}
+        SetOutPath $TEMP
+      ${endIf}
       ${for} $R4 1 100
         RMDir /r $INSTDIR
         ${ifNot} ${FileExists} "$INSTDIR\*.*"
@@ -44,6 +62,14 @@
         ${endIf}
         Sleep 300
       ${next}
+      ; The copy that this is (rights-hook.nsh) goes when Windows starts the next time.
+      StrLen $R4 "${SLIP_ASIDE}"
+      StrCpy $R4 $EXEDIR $R4
+      ${if} $R4 == "${SLIP_ASIDE}"
+        Delete /REBOOTOK "$EXEPATH"
+        RMDir /REBOOTOK "$EXEDIR"
+        SetRebootFlag false
+      ${endIf}
       ClearErrors
     ${endIf}
   !macroend
@@ -320,6 +346,7 @@
   !insertmacro SLIP_LOOK "un."
   !define MUI_CUSTOMFUNCTION_UNGUIINIT un.slipColours
   !macro customUnWelcomePage
+    !include "${BUILD_RESOURCES_DIR}\rights-hook.nsh"
     !include "${BUILD_RESOURCES_DIR}\look-pages.nsh"
     !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.slipPage
     !insertmacro MUI_UNPAGE_WELCOME
@@ -383,7 +410,9 @@
       SetErrorLevel 2
       Quit
     ${endIf}
-    !insertmacro slipFirst HKCU "/currentuser"
+    ${if} $slipHigh == 0
+      !insertmacro slipFirst HKCU "/currentuser"
+    ${endIf}
     ${if} $installMode == "all"
       !insertmacro slipFirst HKLM "/allusers"
     ${endIf}
@@ -392,17 +421,76 @@
 
 ; Asked when Slipstream is uninstalled, never when it is only being updated. Silent uninstalls keep the data.
 ; Everyone keeps their own settings, also when the program is installed for the whole PC. $APPDATA then means the folder shared by all, so this looks in the person's own folder for a moment.
+!macro slipForget WHAT
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+  RMDir /r "$LOCALAPPDATA\slipstream-updater" ; where new versions are fetched to
+  ${if} "${WHAT}" == "all"
+    RMDir /r "$APPDATA\Slipstream"
+  ${endIf}
+  ClearErrors
+!macroend
 !macro customUnInstall
   ${ifNot} ${isUpdated}
+    Call un.slipHow
     SetShellVarContext current
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
-    RMDir /r "$LOCALAPPDATA\slipstream-updater" ; where new versions are fetched to
-    IfFileExists "$APPDATA\Slipstream\settings.json" 0 keepData
-    MessageBox MB_YESNO|MB_ICONQUESTION "Also delete your Slipstream settings, history and saved Claude key?" /SD IDNO IDNO keepData
-      RMDir /r "$APPDATA\Slipstream"
-    keepData:
+    StrCpy $R8 "some"
+    ${if} ${FileExists} "$APPDATA\Slipstream\settings.json"
+    ${orIf} $slipHigh == 1 ; whoever has typed the password of an administrator looks into the wrong folder here
+      MessageBox MB_YESNO|MB_ICONQUESTION "Also delete your Slipstream settings, history and saved Claude key?" /SD IDNO IDNO +2
+      StrCpy $R8 "all"
+    ${endIf}
+    ${if} $slipHigh == 0
+      !insertmacro slipForget "$R8"
+    ${else}
+      ; With the rights of an administrator nothing is deleted in somebody's own folders: what looks like a folder there can lead anywhere. The same uninstaller does that once more with the rights of the person, and this one waits for it (un.slipAlone).
+      StrCpy $CMDLINE "" ; so that the toolkit does not do it either, when somebody has added --delete-app-data
+      ${StdUtils.ExecShellAsUser} $R7 "$INSTDIR\${UNINSTALL_FILENAME}" "open" "/S /forget=$R8"
+      ${if} $R7 == "ok"
+      ${orIf} $R7 == "fallback"
+        StrCpy $R6 0 ; 1: it has been there
+        ${for} $R7 1 200
+          System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "slipstream-forget") p.R5 ?e'
+          Pop $R4
+          ${if} $R5 <> 0
+            System::Call 'kernel32::CloseHandle(p R5)'
+            StrCpy $R6 1
+          ${elseIf} $R4 = 5 ; it is there, and belongs to somebody else
+            StrCpy $R6 1
+          ${elseIf} $R6 = 1
+            ${exitFor}
+          ${endIf}
+          Sleep 100
+        ${next}
+      ${endIf}
+      ClearErrors
+    ${endIf}
     ${if} $installMode == "all"
       SetShellVarContext all
     ${endIf}
   ${endIf}
 !macroend
+!ifdef BUILD_UNINSTALLER
+  !macro slipAloneFunction
+    ; Only what belongs to this person, and nothing else: see above. Never with the rights of an administrator.
+    Function un.slipAlone
+      Push $R0
+      Push $R1
+      ${GetParameters} $R0
+      ClearErrors
+      ${GetOptions} $R0 "/forget=" $R1
+      ${ifNot} ${Errors}
+        ${if} $slipHigh == 0
+          System::Call 'kernel32::CreateMutexW(p 0, i 0, w "slipstream-forget") p'
+          SetShellVarContext current
+          !insertmacro slipForget "$R1"
+          Sleep 700 ; long enough to be seen by the one that waits
+        ${endIf}
+        SetErrorLevel 0
+        Quit
+      ${endIf}
+      ClearErrors
+      Pop $R1
+      Pop $R0
+    FunctionEnd
+  !macroend
+!endif

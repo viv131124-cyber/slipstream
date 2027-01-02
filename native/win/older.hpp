@@ -1,6 +1,7 @@
 // An older Slipstream on this PC. The app asks this in a process of its own: who has our settings in use right now, and what has an earlier version left behind?
 #pragma once
 #include "common.hpp"
+#include "put.hpp"
 #include <cstdio>
 #include <shlobj.h>
 #include <tlhelp32.h>
@@ -28,7 +29,7 @@ inline std::string olderOnes() {
     for (const bool everyone : {false, true}) { const HKEY root = everyone ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER; const std::wstring un = regText(root, win + L"Uninstall\\" + a.guid, L"UninstallString"); if (un.empty()) continue; if (c.size() > 1) c += ','; c += W().k("id").v(u8(a.id)).k("all").v(everyone).k("un").v(u8(un.c_str())).k("v").v(u8(regText(root, win + L"Uninstall\\" + a.guid, L"DisplayVersion").c_str())).k("dir").v(u8(regText(root, std::wstring(L"Software\\") + a.guid, L"InstallLocation").c_str())).done(); }
     const std::wstring cmd = regText(HKEY_CURRENT_USER, win + L"Run", a.id); if (cmd.empty()) continue; BYTE b[64] = {0}; DWORD n = sizeof b; const bool off = RegGetValueW(HKEY_CURRENT_USER, (win + L"Explorer\\StartupApproved\\Run").c_str(), a.id, RRF_RT_REG_BINARY, nullptr, b, &n) == ERROR_SUCCESS && n && (b[0] & 1); if (s.size() > 1) s += ','; s += W().k("id").v(u8(a.id)).k("cmd").v(u8(cmd.c_str())).k("off").v(off).done();
   }
-  return W().k("copies").raw(c + "]").k("starts").raw(s + "]").done();
+  return W().k("copies").raw(c + "]").k("starts").raw(s + "]").k("raised").v(raised()).done();
 }
 // What runs from the folder of an older copy ends.
 inline void endAll(const std::wstring& dir) {
@@ -47,7 +48,9 @@ inline void forgetOne(const std::wstring& dir) {
   for (auto& a : KNOWN) { const std::wstring own = std::wstring(L"Software\\") + a.guid, list = WINDOWS + L"Uninstall\\" + a.guid; std::wstring at = regText(HKEY_CURRENT_USER, own, L"InstallLocation"); if (at.empty()) { at = regText(HKEY_CURRENT_USER, list, L"UninstallString"); if (at.size() > 1 && at[0] == L'"') at = at.substr(1, at.find(L'"', 1) - 1); at = at.substr(0, at.find_last_of(L'\\') == std::wstring::npos ? 0 : at.find_last_of(L'\\')); } if (!at.empty() && !_wcsicmp(at.c_str(), dir.c_str())) { RegDeleteTreeW(HKEY_CURRENT_USER, list.c_str()); RegDeleteTreeW(HKEY_CURRENT_USER, own.c_str()); } }
 }
 // Takes an older copy away. If that is not possible in one move, its own uninstaller has to do it, and this waits for it. Where PowerShell is not to be had, that uninstaller ends every program called Slipstream.exe, also the one that has asked for this (`app`, `pid`): then it is started again. Whoever has quit it meanwhile is left in peace.
+// Never with the rights of an administrator that Windows has asked about: where an older copy is, and what removes it, stands in a part of Windows that every program of this person can write to.
 inline std::string away(const std::wstring& un, const std::wstring& app, DWORD pid) {
+  if (raised()) return W().k("ok").v(false).k("err").v("not with the rights of an administrator").done();
   const auto cut = un.find_last_of(L'\\'); wchar_t t[MAX_PATH + 1] = L""; GetTempPathW(MAX_PATH, t); const std::wstring dir = un.substr(0, cut == std::wstring::npos ? 0 : cut), copy = std::wstring(t) + L"slipstream-older-" + std::to_wstring(GetCurrentProcessId()) + L".exe"; DWORD code = 0xffffffff, end = 0; bool again = false;
   if (!dir.empty()) { endAll(dir); if (putAway(dir)) { forgetOne(dir); return W().k("ok").v(true).k("quick").v(true).done(); } }
   if (dir.empty() || !CopyFileW(un.c_str(), copy.c_str(), FALSE)) return W().k("ok").v(false).k("err").v("cannot be read").done();
@@ -57,7 +60,9 @@ inline std::string away(const std::wstring& un, const std::wstring& app, DWORD p
   if (me && WaitForSingleObject(me, 0) == WAIT_OBJECT_0 && GetExitCodeProcess(me, &end) && end) { std::wstring l = L"\"" + app + L"\""; STARTUPINFOW s2{}; s2.cb = sizeof s2; PROCESS_INFORMATION p2{}; if (CreateProcessW(app.c_str(), l.data(), nullptr, nullptr, FALSE, 0, nullptr, app.substr(0, app.find_last_of(L'\\')).c_str(), &s2, &p2)) { again = true; CloseHandle(p2.hThread); CloseHandle(p2.hProcess); } }
   if (me) CloseHandle(me); return W().k("ok").v(code == 0).k("code").v((double)code).k("again").v(again).done();
 }
+// The very first test version had another name in the list of what starts with Windows.
+inline std::string unlist() { return W().k("ok").v(RegDeleteKeyValueW(HKEY_CURRENT_USER, (WINDOWS + L"Run").c_str(), KNOWN[1].id) == ERROR_SUCCESS).done(); }
 // Answers one of these questions and is done. False: nothing of the kind was asked.
 inline bool olderAsked() {
-  int n = 0; LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n); if (!a) return false; std::string s; if (n > 3 && !wcscmp(a[1], L"--take")) s = takeOver(a[2], (DWORD)_wtoi(a[3])); else if (n > 4 && !wcscmp(a[1], L"--away")) s = away(a[2], a[3], (DWORD)_wtoi(a[4])); else if (n > 1 && !wcscmp(a[1], L"--older")) s = olderOnes(); LocalFree(a); if (s.empty()) return false; fwrite(s.data(), 1, s.size(), stdout); fflush(stdout); return true;
+  int n = 0; LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n); if (!a) return false; std::string s; if (n > 3 && !wcscmp(a[1], L"--take")) s = takeOver(a[2], (DWORD)_wtoi(a[3])); else if (n > 4 && !wcscmp(a[1], L"--away")) s = away(a[2], a[3], (DWORD)_wtoi(a[4])); else if (n > 4 && !wcscmp(a[1], L"--put")) s = put(a[2], a[3], a[4]); else if (n > 1 && !wcscmp(a[1], L"--older")) s = olderOnes(); else if (n > 1 && !wcscmp(a[1], L"--unlist")) s = unlist(); LocalFree(a); if (s.empty()) return false; fwrite(s.data(), 1, s.size(), stdout); fflush(stdout); return true;
 }

@@ -10,32 +10,66 @@ on:
       only: { description: part of a test name, required: false }
       tag: { description: a name to find this run by, required: false }
       grid: { description: seconds for the click grid, default: '60' }
-permissions: { contents: write }  # only to be able to see the unpublished installer
-env: { GH_TOKEN: '${{ github.token }}', ONLY: '${{ inputs.only }}', GRID: "${{ inputs.grid || '60' }}", OUT: 'out' }
+permissions: {}
+env: { ONLY: '${{ inputs.only }}', GRID: "${{ inputs.grid || '60' }}", OUT: 'out' }
 jobs:
-  test:
+  # Splits the parts in two. What runs other people's packages (the app with everything it is made of) gets no rights in this repository at all. It only needs the speech model, which waits for it in GitHub's own store.
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write }  # only to be able to see the unpublished packages
+    outputs: { app: '${{ steps.split.outputs.app }}', other: '${{ steps.split.outputs.other }}' }
+    steps:
+      - id: split
+        env:
+          PARTS: ${{ inputs.parts || '[{"os":"windows-latest","what":"helper"},{"os":"windows-latest","what":"app-1"},{"os":"windows-latest","what":"app-2"},{"os":"windows-latest","what":"app-3"},{"os":"windows-latest","what":"installer"},{"os":"windows-latest","what":"everyone"},{"os":"windows-11-arm","what":"helper"},{"os":"windows-11-arm","what":"installer"},{"os":"windows-11-arm","what":"everyone"},{"os":"windows-11-arm","what":"app-1"},{"os":"windows-11-arm","what":"app-2"},{"os":"windows-11-arm","what":"app-3"},{"os":"windows-latest","what":"uac"},{"os":"windows-11-arm","what":"uac"}]' }}
+        run: |
+          echo "app=$(jq -c '[.[] | select(.what | test("^(app|ear|lab)"))]' <<< "$PARTS")" >> "$GITHUB_OUTPUT"
+          echo "other=$(jq -c '[.[] | select(.what | test("^(app|ear|lab)") | not)]' <<< "$PARTS")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: steps.split.outputs.app != '[]'
+        with: { persist-credentials: false, sparse-checkout: native }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: store
+        if: steps.split.outputs.app != '[]'
+        with: { path: models/ear, key: "ear-${{ hashFiles('native/models.json') }}", lookup-only: true, enableCrossOsArchive: true }
+      - name: The speech model, out of a package
+        if: steps.split.outputs.app != '[]' && steps.store.outputs.cache-hit != 'true'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          url=$(curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30" | jq -r '[.[] | select(.name == "Test build") | .assets[] | select(.name == "Slipstream-Setup.exe")][0].url')
+          curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -o setup.exe "$url"
+          7z e setup.exe -oinside 'app-64.7z' -r > /dev/null; 7z x inside/app-64.7z -oinside 'resources/models/ear/*' > /dev/null; mkdir -p models; mv inside/resources/models/ear models/ear; node native/models.js models/ear
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.split.outputs.app != '[]' && steps.store.outputs.cache-hit != 'true'
+        with: { path: models/ear, key: "ear-${{ hashFiles('native/models.json') }}", enableCrossOsArchive: true }
+
+  test:  # the packages, and the helper on its own: nothing but our own code
+    needs: before
+    if: needs.before.outputs.other != '[]'
     name: ${{ matrix.what }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(inputs.parts || '[{"os":"windows-latest","what":"helper"},{"os":"windows-latest","what":"app-1"},{"os":"windows-latest","what":"app-2"},{"os":"windows-latest","what":"app-3"},{"os":"windows-latest","what":"installer"},{"os":"windows-latest","what":"everyone"},{"os":"windows-11-arm","what":"helper"},{"os":"windows-11-arm","what":"installer"},{"os":"windows-11-arm","what":"everyone"},{"os":"windows-11-arm","what":"app-1"},{"os":"windows-11-arm","what":"app-2"},{"os":"windows-11-arm","what":"app-3"}]') }}
+    permissions: { contents: write }  # only to be able to see the unpublished packages: see the one step that has the key
+    env: { WHAT: '${{ matrix.what }}' }
+    strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.before.outputs.other) }}" } }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: 24, architecture: x64, cache: "${{ (startsWith(matrix.what, 'app') || matrix.what == 'ear') && 'npm' || '' }}" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with: { node-version: 24, architecture: x64, package-manager-cache: false }
       - name: An ordinary screen size
         shell: pwsh
         run: ./test/win/screen.ps1
       - name: Get the installer
         if: matrix.what != 'helper' && matrix.what != 'pages' && matrix.what != 'ps' && !startsWith(matrix.what, 'typing')
+        env: { GH_TOKEN: '${{ github.token }}' }  # the only step that has it
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force setup | Out-Null
           $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
           $there = (Invoke-RestMethod -Headers $h "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" | ForEach-Object { $_ } | Where-Object name -eq 'Test build' | Select-Object -First 1).assets
-          $what = '${{ matrix.what }}'; $get = [ordered]@{ 'Slipstream-Setup.exe' = ($what -eq 'look' ? 'Slipstream-Look.exe' : 'Slipstream-Setup.exe') }
+          $what = $env:WHAT; $get = [ordered]@{}; if ($what.StartsWith('uac')) { $get['small.zip'] = ($what -eq 'uacold' ? 'Slipstream-Small-Old.zip' : 'Slipstream-Small.zip') } else { $get['Slipstream-Setup.exe'] = ($what -eq 'look' ? 'Slipstream-Look.exe' : 'Slipstream-Setup.exe') }
           if ($what.StartsWith('selfupdate')) { $get['before.exe'] = ($what.StartsWith('selfupdate100') ? 'Slipstream-Old-100.exe' : 'Slipstream-Before.exe'); $get['update.json'] = 'update.json' }  # the same program with a lower number, and what the release page says about the new one
           if ($what.StartsWith('update')) { $old = $what.Split('-')[1]; $get['older.exe'] = ($old -eq 'Same' ? 'Slipstream-Setup.exe' : "Slipstream-Old-$old.exe") }  # only there while an update is being tested
           foreach ($to in $get.Keys) {
@@ -45,6 +79,7 @@ jobs:
             if ((Get-Item setup/$to).Length -ne $asset.size) { throw 'the download is not complete' }
             "$($asset.name): $($asset.size) bytes, $($asset.digest)"
           }
+          if (Test-Path setup/small.zip) { Expand-Archive setup/small.zip setup/small }
       - name: The hands and eyes on their own
         if: matrix.what == 'helper'
         run: node test/win/helper.js
@@ -53,7 +88,7 @@ jobs:
         run: node test/win/pages.js
       - name: Typing into all kinds of boxes
         if: startsWith(matrix.what, 'typing')
-        run: node test/win/typing.js "$('${{ matrix.what }}'.Split('-')[1])"
+        run: node test/win/typing.js "$($env:WHAT.Split('-')[1])"
       - name: The installer
         if: matrix.what == 'installer'
         run: node test/win/installed.js setup/Slipstream-Setup.exe
@@ -64,6 +99,10 @@ jobs:
       - name: Installed for everyone
         if: matrix.what == 'everyone'
         run: node test/win/everyone.js setup/Slipstream-Setup.exe
+      - name: On a PC that asks before a program gets higher rights  # uacold: the same traps, for an installer that knows nothing of them
+        if: startsWith(matrix.what, 'uac')
+        env: { OLD: "${{ matrix.what == 'uacold' && '1' || '' }}" }
+        run: node test/win/uac.js setup/small
       - name: How long the usual questions to PowerShell take
         if: startsWith(matrix.what, 'update') || matrix.what == 'ps'
         shell: pwsh
@@ -75,36 +114,58 @@ jobs:
         if: startsWith(matrix.what, 'update')
         shell: pwsh
         run: |
-          $p = '${{ matrix.what }}'.Split('-'); node test/win/update.js setup/older.exe setup/Slipstream-Setup.exe $p[2] $p[3] "$($p[4])"
+          $p = $env:WHAT.Split('-'); node test/win/update.js setup/older.exe setup/Slipstream-Setup.exe $p[2] $p[3] "$($p[4])"
       - name: It gets a new version by itself  # selfupdate-<it is for: me or all>[-held], selfupdate100-... starts from version 1.0.0
         if: startsWith(matrix.what, 'selfupdate')
         shell: pwsh
         run: |
-          $p = '${{ matrix.what }}'.Split('-'); node test/win/selfupdate.js setup/before.exe setup $p[1] "$($p[2])"
+          $p = $env:WHAT.Split('-'); node test/win/selfupdate.js setup/before.exe setup $p[1] "$($p[2])"
       - name: The saved key after a hard end
         if: matrix.what == 'key'
         run: node test/win/key.js setup/Slipstream-Setup.exe
+      - name: Who wanted Linux
+        if: always()
+        shell: pwsh
+        run: if (Test-Path C:\wsl-asked.txt) { Get-Content C:\wsl-asked.txt } else { 'nobody' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }
+
+  app:  # everything together, with all the packages it is made of
+    needs: before
+    if: needs.before.outputs.app != '[]'
+    name: ${{ matrix.what }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions: { contents: read }
+    env: { WHAT: '${{ matrix.what }}' }
+    strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.before.outputs.app) }}" } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with: { node-version: 24, architecture: x64, cache: npm }
+      - name: An ordinary screen size
+        shell: pwsh
+        run: ./test/win/screen.ps1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with: { path: models/ear, key: "ear-${{ hashFiles('native/models.json') }}", fail-on-cache-miss: true, enableCrossOsArchive: true }
       - name: What the app itself needs
-        if: startsWith(matrix.what, 'app') || matrix.what == 'ear'
         shell: pwsh
         run: |
-          npm ci --no-audit --no-fund
-          Start-Process -Wait -FilePath (Resolve-Path setup/Slipstream-Setup.exe) -ArgumentList '/S'
-          $r = Get-ChildItem "$env:LOCALAPPDATA/Programs", $env:ProgramFiles -Directory -Filter slipstream* | Select-Object -First 1
-          if (-not $r) { throw 'Slipstream was not installed' }
-          New-Item -ItemType Directory -Force models | Out-Null
-          New-Item -ItemType Junction -Path models/ear -Target "$($r.FullName)/resources/models/ear" | Out-Null
+          npm ci --ignore-scripts --no-audit --no-fund
+          node native/models.js
       - name: How fast it listens
         if: matrix.what == 'ear'
         run: node test/win/ear.js
       - name: The whole app
         if: startsWith(matrix.what, 'app')
         shell: pwsh
-        run: npx electron test/win/app.js "$('${{ matrix.what }}'.Split('-')[1])/3"
+        run: npx electron test/win/app.js "$($env:WHAT.Split('-')[1])/3"
       - name: Who wanted Linux
         if: always()
         shell: pwsh
         run: if (Test-Path C:\wsl-asked.txt) { Get-Content C:\wsl-asked.txt } else { 'nobody' }
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }

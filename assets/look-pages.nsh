@@ -1,11 +1,12 @@
-; Included by installer.nsh while the pages are being put together: two macros of the toolkit, with one line more, so that these pages get our look as well.
+; Included by installer.nsh while the pages are being put together: two macros of the toolkit, with one line more, so that these pages get our look as well. (Only macros that were defined after the one that is running here may be taken away like this: NSIS moves everything behind them, and would lose its place.)
 !ifndef BUILD_UNINSTALLER
-  ; right before the page with the folder
+  ; Right before the page with the folder. For everyone that page does not come: then it always goes into the folder for programs, where only administrators can write, so nobody can slip something under the others.
   !macroundef skipPageIfUpdated
   !macro skipPageIfUpdated
     !define UniqueID ${__LINE__}
     Function skipPageIfUpdated_${UniqueID}
       ${if} ${isUpdated}
+      ${orIf} $installMode == "all"
         Abort
       ${endif}
     FunctionEnd
