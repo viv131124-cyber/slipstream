@@ -4,6 +4,8 @@ Say it, and your computer does it. Slipstream moves the mouse, presses the keys,
 
 **[Download for Windows](https://github.com/viv131124-cyber/slipstream/releases/latest/download/Slipstream-Setup.exe)** (Windows 10 or 11, 64 bit) · **[Download for Mac](https://github.com/viv131124-cyber/slipstream/releases/latest/download/Slipstream.dmg)** (Apple chip, macOS 13 or newer) · [All versions](https://github.com/viv131124-cyber/slipstream/releases)
 
+If you like it, give it a star: that is how other people find it.
+
 ![Slipstream, an alternative to ChatGPT Skydive, reads the total of a shopping basket and asks before it places the order](docs/slipstream-asks-before-it-orders.png)
 
 ## What you can say or type
