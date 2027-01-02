@@ -42,13 +42,16 @@ struct Eye {
     return true;
   }
   void checkWaits() {
-    double t = nowMs(); if (!waits.empty()) moving.update(t); for (size_t i = 0; i < waits.size();) { auto& s = waits[i]; if (!s.seen) { int k = 0; const int n = sig.each(s.base, [&](int c) { if (!moving.at(c, t, s.acted)) k++; }); if (n == Sig::GW * Sig::GH || k >= s.need) s.seen = true; } double since = t - (s.seen ? s.last : std::max(s.last, s.t0)); bool quiet = since >= s.quiet && (s.seen || t - s.t0 >= s.after), late = t - s.t0 >= s.max;
+    double t = nowMs(); if (!waits.empty()) moving.update(t); for (size_t i = 0; i < waits.size();) { auto& s = waits[i]; if (!s.seen) { int k = 0; const int n = sig.each(s.base, [&](int c) { if (!moving.at(c, t, s.acted)) k++; }); if (n == Sig::GW * Sig::GH || k >= s.need) s.seen = true; } const double last = s.seen ? s.last : std::max(s.last, s.t0), since = t - last; const bool whole = cap.wholeT > last; if (!whole && since > 30 && cap.drawT < last + 30) cap.draw(); /* is nothing missing in the picture? */ bool quiet = since >= s.quiet + (whole || !cap.on ? 0 : 60) && (s.seen || t - s.t0 >= s.after), late = t - s.t0 >= s.max;
       if (quiet || late) { W w; w.k("ok").v(true).k("changed").v(s.seen).k("settled").v(quiet).k("ms").v(t - s.t0); reply(s.id, w); waits.erase(waits.begin() + i); } else i++; }
   }
   // Every new picture while something is being waited for, about 30 a second while a session is on. Otherwise nobody looks at the screen at all: a few seconds after the last question the stream ends.
   void idle() { if (watch || !waits.empty() || nowMs() - askedT < 5000) { if (cap.on || watch || !waits.empty()) look(waits.empty() ? 0 : 8); } else if (cap.on) { cap.close(); cap.cur = Img(); sig = Sig(); } checkWaits(); pace(); }
   void pace() { g_eye.idleMs = !waits.empty() ? 0 : watch ? 30 : cap.on ? 400 : -1; }
-  bool see(int ms) { askedT = nowMs(); if (!cap.on) cap.start(); look(cap.cur.w ? 0 : ms); for (int k = 0; k < 12 && !cap.cur.w; k++) look(50); return cap.cur.w > 0; }
+  bool see(int ms) {
+    askedT = nowMs(); if (!cap.on) cap.start(); look(cap.cur.w ? 0 : ms); for (int k = 0; k < 12 && !cap.cur.w; k++) look(50); if (!cap.cur.w) return false;
+    if (cap.on && nowMs() - cap.wholeT > 120) { const double had = cap.wholeT, end = nowMs() + 70; cap.draw(); while (cap.wholeT == had && nowMs() < end) look(8); } return true;  // one in which nothing is missing
+  }
   // The colours of small areas, on a grid.
   void peek(Json& j) { int id = j["id"].i(), nx = std::max(1, std::min(64, j["nx"].i(12))), ny = std::max(1, std::min(32, j["ny"].i(4))); auto& a = j["at"]; int x0 = a.at(0).i(), y0 = a.at(1).i(), w = a.at(2).i(), h = a.at(3).i(); if (!see(200) || w < 1 || h < 1) return fail(id, "nothing there"); static const char* H = "0123456789abcdef"; std::string o; o.reserve((size_t)nx * ny * 6);
     for (int gy = 0; gy < ny; gy++) for (int gx = 0; gx < nx; gx++) { int r = 0, g = 0, b = 0, n = 0; for (int k = 0; k < 9; k++) { int x = x0 + (int)((gx + (k % 3 + 0.5) / 3) * w / nx), y = y0 + (int)((gy + (k / 3 + 0.5) / 3) * h / ny); x = std::max(0, std::min(cap.cur.w - 1, x)); y = std::max(0, std::min(cap.cur.h - 1, y)); const uint8_t* p = &cap.cur.px[(size_t)y * cap.cur.stride + x * 4]; b += p[0]; g += p[1]; r += p[2]; n++; } for (int v : {r / n, g / n, b / n}) { o += H[v >> 4]; o += H[v & 15]; } }
@@ -70,8 +73,8 @@ struct Eye {
       if (stopped()) { why = "stopped"; break; } Json q2; while (g_eye.steal([](Json& x) { auto& o = x["op"].str(); return o == "shot" || o == "peek" || o == "color"; }, q2)) run(q2);  // someone wants to see the screen meanwhile
       int r = cap.grab(first ? 0 : 8); if (r < 0) { why = "no picture"; break; } if (r == 0 && !first && nowMs() - tHit < 120) continue; first = false; if (!cap.cur.w) continue; seenT = cap.cur.t;
       if (cap.cur.w != full.right || cap.cur.h != full.bottom) { why = "the screen has another size now"; break; }  // the places that were given do not fit any more
-      findBlobs(cap.cur, q, bl); if (bl.empty()) { if (r == 0) waitMs(2); continue; } Blob b = bl[0]; if (q.nearest && prev.x > -9999) for (auto& x : bl) { auto d = [&](Blob& z) { double dx = z.cx() - prev.x, dy = z.cy() - prev.y; return dx * dx + dy * dy; }; if (d(x) < d(b)) b = x; }
-      int x = b.cx(), y = b.cy(); bool again = std::abs(x - prev.x) < 6 && std::abs(y - prev.y) < 6; if (again && nowMs() - prevT < 180) continue;  // same target: give the app time to react before trying again
+      findBlobs(cap.cur, q, bl); if (bl.empty()) { if (nowMs() - std::max(cap.drawT, cap.wholeT) > 250) cap.draw(); if (r == 0) waitMs(2); continue; } Blob b = bl[0]; if (q.nearest && prev.x > -9999) for (auto& x : bl) { auto d = [&](Blob& z) { double dx = z.cx() - prev.x, dy = z.cy() - prev.y; return dx * dx + dy * dy; }; if (d(x) < d(b)) b = x; }
+      int x = b.cx(), y = b.cy(); bool again = std::abs(x - prev.x) < 6 && std::abs(y - prev.y) < 6; if (again && nowMs() - prevT < 180) { if (nowMs() - prevT > 100 && cap.drawT < prevT) cap.draw(); continue; }  // same target: give the app time to react before trying again, and look whether it is really still there
       if (q.gapMs > 0 && nowMs() - tHit < q.gapMs) continue; const POINT at{a.left + x, a.top + y}; if (overUs(at)) { prev = {x, y}; prevT = nowMs(); continue; }  // that would press our own buttons
       Win over; uint32_t meant; pid_t whose; if (inTheWay(tops, at, over, meant, whose)) { if (meant && !raised) { raised = true; if (toFront(meant, whose)) { waitMs(30); continue; } } why = "another window came up in front of it"; break; }
       moveTo(at.x, at.y); if (q.act == "click" || q.act == "right") { const Btn u = button(q.act == "right" ? "right" : "left"); press(u, at, true); waitMs(1); press(u, at, false); }
