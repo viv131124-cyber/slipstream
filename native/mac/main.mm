@@ -111,8 +111,8 @@ static void newPage() {
 
 // --- hands
 static void actRun(Json& j) {
-  const std::string& op = j["op"].str(); int id = j["id"].i(); std::string err; double t0 = nowMs(); W w; w.k("ok").v(true); static const std::set<std::string> asking = {"windows", "typed", "own", "pointer", "front", "boost", "at", "bar"}, hands = {"move", "click", "down", "up", "drag", "scroll", "type", "keys", "hold"};
-  const bool asks = asking.count(op); if (!asks && stopped()) return fail(id, "cancelled"); if ((hands.count(op) || op == "win") && !mayUse()) return fail(id, NO_HANDS); if (!asks) beforeAct(); if (op == "type" || op == "keys" || op == "click" || op == "scroll" || op == "drag") letGo(); if (op == "type" || op == "keys" || op == "hold") keysToFront(); else if (!asks && (hands.count(op) || op == "win" || op == "launch") && op != "move" && op != "scroll") g_all = 0;
+  const std::string& op = j["op"].str(); int id = j["id"].i(); std::string err; double t0 = nowMs(); W w; w.k("ok").v(true); static const std::set<std::string> asking = {"windows", "typed", "own", "pointer", "front", "focus", "boost", "at", "bar"}, hands = {"move", "click", "down", "up", "drag", "scroll", "type", "keys", "hold"};
+  const bool asks = asking.count(op); if (!asks && stopped()) return fail(id, "cancelled"); if ((hands.count(op) || op == "win") && !mayUse()) return fail(id, NO_HANDS); if (!asks) beforeAct(); if (op == "type" || op == "keys" || op == "click" || op == "scroll" || op == "drag") letGo(); if (op == "type" || op == "keys" || op == "hold" || op == "focus") keysToFront(); else if (!asks && (hands.count(op) || op == "win" || op == "launch") && op != "move" && op != "scroll") g_all = 0;
   double ms = j["ms"].num(0); int x = j["x"].i(), y = j["y"].i(); const POINT at{x, y}; if ((op == "type" || op == "keys" || op == "hold") && elsewhere((uint32_t)j["win"].num(0))) return fail(id, "another window came to the front before it could be typed");
   if (op == "win" || op == "launch" || op == "files" || op == "open" || (op == "bar" && j["on"].yes())) Focus::landed();
   if (op == "move") { if (!glide(x, y, ms)) err = "cancelled"; }
@@ -142,6 +142,10 @@ static void actRun(Json& j) {
   else if (op == "volume") { double s = j["to"].num(-1), now = 0; bool m = j["mute"].yes(), mt = false; if (j.has("by")) { volume(nullptr, nullptr, now, mt); s = now + j["by"].num(); } if (!volume(j.has("to") || j.has("by") ? &s : nullptr, j.has("mute") ? &m : nullptr, now, mt)) err = "this sound output has no volume that can be changed"; else w.k("now").v(now).k("muted").v(mt); }
   else if (op == "clip") { NSPasteboard* b = NSPasteboard.generalPasteboard; [b clearContents]; if (![b setString:ns(j["text"].str()) forType:NSPasteboardTypeString]) err = "the clipboard is busy"; }
   else if (op == "front") { const Win f = frontWindow(); if (f.id) front(w, f); else err = "no window is open"; }
+  else if (op == "focus") {  // right before something is typed or pressed for the person: what is going to get it?
+    const Win d = frontWindow(); if (d.id) front(w, d); const El f = Focus::now(); const pid_t p = pidOf(f.p); Raw q; if (!d.id && !f) err = "no window is open"; if (f && p != d.pid) w.k("kexe").v(appName(p)).k("kcls").v(bundleOf(p));  /* a panel can have the keyboard while another program is still the one in front */
+    if (f && q.read(f.p)) { W l; const bool text = Focus::takesText(f.p); l.k("r").v(roleName(q)).k("n").v(clean(nameOf(q), 160)).k("text").v(text); if (text && Focus::inPage(f.p)) l.k("page").v(true); if (Focus::isPassword(f.p)) l.k("e").v("password"); w.k("lit").raw(l.done()); } const std::string m = Focus::mainButton(f.p, d.pid); if (!m.empty()) w.k("main").v(m);
+  }
   else if (op == "at") { Elem e; std::string why = "nothing there"; if (Focus::at(at, e, &why)) { w.k("r").v(e.role).k("n").v(e.name).k("x").v(e.r.left).k("y").v(e.r.top).k("w").v(e.r.right - e.r.left).k("h").v(e.r.bottom - e.r.top); if (!e.extra.empty()) w.k("e").v(e.extra); } else err = why; }
   else if (op == "boost") {}
   else if (op == "pointer") { POINT p = pointer(); w.k("x").v(p.x).k("y").v(p.y); }
@@ -167,6 +171,7 @@ static void readApp() {
     else if (op == "arm") { g_confirmArmed = j["on"].yes(); W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "ping") { W w; w.k("ok").v(true).k("t").v(nowMs()).k("user").v(nowMs() - g_lastUser).k("watching").v((bool)g_watch.up); reply(id, w); }
     else if (op == "trust") { if (j.has("ask")) ask(j["ask"].str()); W w; w.k("ok").v(true); trust(w); reply(id, w); }
+    else if (op == "held") { Key x; const bool down = keyOf(j["key"].str(), x) && x.media < 0 && !x.dock && CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, x.code); W w; w.k("ok").v(true).k("down").v(down); reply(id, w); }  // is this key of our own shortcut still down?
     else if (op == "apps") appsRun(id);
     else if (op == "quit") break;
     else if (op == "shot" || op == "reflex" || op == "watch" || op == "settle" || op == "screen" || op == "color" || op == "peek" || op == "first") g_eye.push(std::move(j));

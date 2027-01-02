@@ -138,6 +138,10 @@ struct Focus {
   // Does this thing take text? A web page is something to read, unless it says otherwise.
   static bool takesText(AXUIElementRef e) { if (!e) return false; const std::string r = axStr(e, kAXRoleAttribute); if (r == "AXTextField" || r == "AXTextArea" || r == "AXComboBox") return true; if (r == "AXWebArea" || !has(e, kAXSelectedTextRangeAttribute)) return false; Boolean b = false; return AXUIElementIsAttributeSettable(e, kAXValueAttribute, &b) == kAXErrorSuccess && b; }
   static bool inText() { El f = now(); return takesText(f.p); }
+  // Is it a part of a page? The address bar of a browser never is, whatever a page calls its own boxes. Not known in time: yes, to be careful.
+  static bool inPage(AXUIElementRef f) { const double t0 = nowMs(); El e = keepEl(f); for (int i = 0; e; i++) { const std::string r = axStr(e.p, kAXRoleAttribute); if (r == "AXWebArea" || r.empty() || i > 80 || nowMs() - t0 > 150) return true; if (r == "AXWindow" || r == "AXApplication") return false; auto p = axGet(e.p, kAXParentAttribute); if (!isEl(p.p)) return false; e = keepEl(p.p); } return false; }
+  // The button that Enter presses in this window, wherever the keyboard is in it.
+  static std::string mainButton(AXUIElementRef f, pid_t front) { CF<CFTypeRef> t; if (f) t = axGet(f, kAXTopLevelUIElementAttribute); if (!isEl(t.p) && front) t = axGet(axApp(front), kAXFocusedWindowAttribute); if (!isEl(t.p)) return ""; auto b = axGet((AXUIElementRef)t.p, kAXDefaultButtonAttribute); Raw q; return isEl(b.p) && q.read((AXUIElementRef)b.p) ? clean(nameOf(q), 160) : ""; }
   static void ready(double most) { const double t0 = nowMs(); while (!stopped() && !inText() && nowMs() - t0 < most) waitMs(20); }
   // Keys reach a program through the queue of the system, but a text that goes through its door is there at once. So after a key that changes something there, it is watched until that has happened, before a text follows.
   static inline Mark mark; static inline std::mutex markM;

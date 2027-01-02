@@ -131,6 +131,20 @@ struct Focus {
     return yes(UIA_IsTextPatternAvailablePropertyId) && !(yes(UIA_IsValuePatternAvailablePropertyId) && yes(UIA_ValueIsReadOnlyPropertyId));
   }
   bool inText() { Com<IUIAutomationElement> f; return a && SUCCEEDED(a->GetFocusedElement(f.out())) && f && takesText(f.p); }
+  // Is it a part of a page or a document? The address bar of a browser never is, whatever a page calls its own boxes. Not known in time: yes, to be careful.
+  bool inPage(IUIAutomationElement* f) {
+    Com<IUIAutomationTreeWalker> w; if (!a || FAILED(a->get_ControlViewWalker(w.out())) || !w) return true; Com<IUIAutomationElement> e; if (FAILED(w->GetParentElement(f, e.out()))) return true; const double t0 = nowMs();
+    for (int i = 0; e; i++) { CONTROLTYPEID t = 0; if (i > 80 || nowMs() - t0 > 150 || FAILED(e->get_CurrentControlType(&t))) return true; if (t == UIA_DocumentControlTypeId) return true; Com<IUIAutomationElement> n; if (FAILED(w->GetParentElement(e.p, n.out()))) return true; std::swap(e.p, n.p); } return false;
+  }
+  // What has the keyboard: its kind and its name, and whether it takes text. Enter and the space bar press it if it is a button.
+  bool lit(Elem& o, bool& text, bool& page) {
+    Com<IUIAutomationElement> f; if (!a || FAILED(a->GetFocusedElement(f.out())) || !f) return false; CONTROLTYPEID t = 0; if (FAILED(f->get_CurrentControlType(&t))) return false; o.role = roleName(t); BSTR b = nullptr; if (SUCCEEDED(f->get_CurrentName(&b)) && b) { o.name = Uia::clean(u8(b, (int)SysStringLen(b)), 160); SysFreeString(b); } BOOL pw = FALSE; f->get_CurrentIsPassword(&pw); if (pw) o.extra = "password"; text = takesText(f.p); page = text && inPage(f.p); return true;
+  }
+  // The button that Enter presses in a classic question, wherever the keyboard is in it.
+  static std::string mainButton(HWND h) {
+    wchar_t c[32] = L""; GetClassNameW(h, c, 32); if (wcscmp(c, L"#32770")) return ""; DWORD_PTR r = 0; if (!SendMessageTimeoutW(h, DM_GETDEFID, 0, 0, SMTO_ABORTIFHUNG, 150, &r) || HIWORD(r) != DC_HASDEFID) return ""; HWND b = GetDlgItem(h, LOWORD(r)); if (!b || !IsWindowVisible(b) || !IsWindowEnabled(b)) return "";
+    wchar_t t[160] = L""; DWORD_PTR n = 0; if (!SendMessageTimeoutW(b, WM_GETTEXT, 160, (LPARAM)t, SMTO_ABORTIFHUNG, 150, &n)) return ""; t[159] = 0; std::wstring s; for (wchar_t* p = t; *p; p++) if (*p != L'&') s += *p; return Uia::clean(u8(s.c_str(), (int)s.size()), 160);
+  }
   // After a click at p that was meant for a text box: is the keyboard there now? 1: yes. 0: no, it is still in the box where it was before (`was`). -1: the program does not say.
   int entered(IUIAutomationElement* was, POINT p, double most) {
     const bool text = was && takesText(was); int none = 0; for (double t0 = nowMs(); !stopped();) {

@@ -1,6 +1,6 @@
 // Carries out actions, and keeps an up-to-date view of the screen ready so that nobody has to wait for one.
 const { listThings } = require('./prompt'); const { findOnScreen } = require('./intents'); const { resolvePlace, isIn, plain, base, BROWSER, FILER, folder } = require('./where'); const { seek } = require('./look'); const { norm, dist } = require('./words');
-const { chat } = require('./guard'); const { MAC, key } = require('./os'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { chat, runs, START } = require('./guard'); const { MAC, key } = require('./os'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Which thing on the screen is the search box of this app? Not the address bar of a browser, not the box in which a message is written, and not the search of Windows on the taskbar.
 const LOOKING = /\b(?:search|find|look for|filter|what do you want to (?:play|listen))|suchen|recherche|buscar|cerca|zoeken|pesquisar|поиск|بحث|खोज|搜索|検索|검색/i, ADDRESS = /address|web ?address|\burl\b|location bar/i, WRITING = /message|compose|reply|comment|write|chat with/i;
@@ -39,10 +39,10 @@ class Hands {
     if (this.pending && !force) { const p = this.pending; return this.arrived(5000).then(() => this.look(this.pending === p)); } if (this.busyLook && !force) return this.busyLook.then((v) => this.listed(v));  /* first of all: until the new picture is there, the last one is out of date */ if (!force && this.view && !this.dirty && !this.old && !this.rolled) return this.listed(this.view); this.dirty = this.old = false; const t = performance.now();
     const p = (async () => {
       const ui = this.scan(), behind = !!this.nextScan, shot = await this.link.request({ op: 'shot', w: this.size[0], h: this.size[1], q: 0.7 }); if (!shot.ok) throw new Error(shot.err || 'no picture'); const known = shot.title !== undefined, was = this.view || {}; if (known && (await this.follow(shot))) return this.look(true);
-      const v = { img: shot.img, w: shot.w, h: shot.h, k: shot.sw / shot.w, ox: shot.ox + shot.sx, oy: shot.oy + shot.sy, t: performance.now(), ms: Math.round(performance.now() - t), els: [], title: known ? shot.title : was.title, exe: known ? shot.exe : was.exe, hwnd: known ? shot.hwnd : was.hwnd, admin: known ? shot.admin : was.admin, tops: shot.tops, behind }; v.list = listThings([], () => null);
+      const v = { img: shot.img, w: shot.w, h: shot.h, k: shot.sw / shot.w, ox: shot.ox + shot.sx, oy: shot.oy + shot.sy, t: performance.now(), ms: Math.round(performance.now() - t), els: [], title: known ? shot.title : was.title, exe: known ? shot.exe : was.exe, hwnd: known ? shot.hwnd : was.hwnd, cls: known ? shot.cls : was.cls, admin: known ? shot.admin : was.admin, tops: shot.tops, behind }; v.list = listThings([], () => null);
       if (known && this.elsOf !== undefined && this.elsOf !== shot.hwnd) this.els = [];  /* what was in the last window is not in this one */
       v.wait = ui.then(async (u) => {
-        v.wait = null; if (!u || !u.ok || (known && u.hwnd !== undefined && u.hwnd !== v.hwnd)) { if (this.view === v) this.dirty = true; return; } if (!known) { Object.assign(v, { title: u.title, exe: u.exe, hwnd: u.hwnd, admin: u.admin }); if (await this.follow(u)) { v.moved = true; return; } }
+        v.wait = null; if (!u || !u.ok || (known && u.hwnd !== undefined && u.hwnd !== v.hwnd)) { if (this.view === v) this.dirty = true; return; } if (!known) { Object.assign(v, { title: u.title, exe: u.exe, hwnd: u.hwnd, cls: u.cls, admin: u.admin }); if (await this.follow(u)) { v.moved = true; return; } }
         this.take(v, u); v.page = new Promise((k) => { v.ready = k; }); this.ripen(v, u).catch(() => {}).finally(v.ready);
       }); this.view = v; return v;
     })().finally(() => { if (this.busyLook === p) this.busyLook = null; }); this.busyLook = p; return p.then((v) => this.listed(v));
@@ -125,7 +125,7 @@ class Hands {
   // What an action by place is about to touch. Where the list shows nothing, or has not come yet, Windows is asked about that one point: a click on "Delete" has to be noticed either way.
   // Something that is not there yet, but should be once the last action has had its effect ("click Compose", then "fill Subject"): looks for it by name for a moment.
   // Gives a view with the new list, or null. The picture stays the old one, so places in it are not used after this.
-  async expect(name, v, ms = 1600) { const t = performance.now(); do { const n = await this.scan(); if (n && n.ok) { const w = { ...v, els: n.els, gen: n.gen, tops: n.tops, hwnd: n.hwnd, title: n.title ?? v.title, exe: n.exe ?? v.exe, admin: n.admin ?? v.admin, t: performance.now(), next: null }; if (this.thing(w, { name })) return w; } await sleep(40); } while (this.alive && performance.now() - t < ms); return null; }
+  async expect(name, v, ms = 1600) { const t = performance.now(); do { const n = await this.scan(); if (n && n.ok) { const w = { ...v, els: n.els, gen: n.gen, tops: n.tops, hwnd: n.hwnd, title: n.title ?? v.title, exe: n.exe ?? v.exe, cls: n.cls ?? v.cls, admin: n.admin ?? v.admin, t: performance.now(), next: null }; if (this.thing(w, { name })) return w; } await sleep(40); } while (this.alive && performance.now() - t < ms); return null; }
   // Where a thing out of the list is, for a command that needs no AI. After scrolling, the page has to arrive first; then the system is asked right before the click, until the thing stands still.
   async placeOf(e) {
     const gen = this.genOf.get(e), mid = (o) => ({ x: o.x + o.w / 2 | 0, y: o.y + o.h / 2 | 0, box: [o.x, o.y, o.w, o.h] }), ask = async () => { const w = gen && (await this.link.request({ op: 'where', i: e.i, gen }, 600).catch(() => null)); return w && w.ok ? w : null; }; let now = null;
@@ -135,7 +135,10 @@ class Hands {
   }
   // Can this place still be seen? What has been scrolled out of a page would otherwise be clicked on the bars around the page.
   seen(w, e) { const within = (a, b) => { const x = a.x + a.w / 2, y = a.y + a.h / 2; return x >= b.x && y >= b.y && x <= b.x + b.w && y <= b.y + b.h; }, d = this.els.filter((x) => x.r === 'document' && x !== e && within(e, x)).sort((a, b) => a.w * a.h - b.w * b.h)[0]; return !d || within(w, d); }
-  async whatIs(v, at) { const e = this.thing(v, at); if (e || !at || at.el || at.name || at.box) return e; const p = this.toScreen(v, at), r = await this.link.request({ op: 'at', x: p.x, y: p.y }, 900).catch(() => null); return r && r.ok && r.r ? { i: 0, r: r.r, n: r.n || '', e: r.e || '', x: r.x, y: r.y, w: r.w, h: r.h } : null; }
+  // For a place in the picture it is always asked, because the list may be older than what is there now. `also`: what the list says, if that is something else.
+  async whatIs(v, at) { const e = this.thing(v, at); if (!at || at.el || at.name || at.box) return e; const p = this.toScreen(v, at), r = await this.link.request({ op: 'at', x: p.x, y: p.y }, 900).catch(() => null), b = r && r.ok && r.r ? { i: 0, r: r.r, n: r.n || '', e: r.e || '', x: r.x, y: r.y, w: r.w, h: r.h } : null; return !b ? e : !e ? b : b.n === e.n && b.r === e.r ? e : { ...b, also: e }; }
+  // What is in front at this very moment, and what has the keyboard there: { exe, title, cls, hwnd, lit: { r, n, e, text }, main }. null: it did not say in time.
+  async focus() { const r = await this.link.request({ op: 'focus' }, 1500).catch(() => null); if (!r || !r.ok) return null; if (r.kexe && (START.test(r.kexe) || runs(r.kexe, '', r.kcls))) Object.assign(r, { exe: r.kexe, title: r.kexe, cls: r.kcls }); return r; }
   // Where to act, on the real screen. Things may have moved since the list was made, so ask again when that is likely.
   async spot(v, at) { if (this.rolled && !Number.isFinite(at.x)) await this.scan(); if (at.name) { const e = this.thing(v, at); if (!e) return null; at = { el: e.i }; } if (at.el) { const e = v.els.find((x) => x.i === at.el); if (!e) return null; if (performance.now() - v.t > 200 || this.changeT > v.t) { const w = await this.link.request({ op: 'where', i: e.i, gen: v.gen }, 600).catch(() => null); if (w && w.ok && (performance.now() - this.scrollT > 4000 || this.seen(w, e))) return { ...whole(w), e }; if (w && e.n) { const n = await this.again(e, v); if (n === false) throw Object.assign(new Error(`“${cut(e.n)}” is no longer there`), { known: true }); if (n) return { ...whole(n), e: n }; } } return { ...whole(e), e }; } return { ...this.toScreen(v, at), e: this.thing(v, at) }; }
   // Windows no longer knows this thing. Often the page has only been drawn again and it is still there; then it is found once more by its name. If it is really gone, nothing is pressed in its old place.
@@ -243,7 +246,7 @@ class Hands {
   // Windows silently ignores what a normal program presses in a window that runs as administrator. Say so instead of pretending it worked.
   async outOfReach() {
     if (!this.view || !this.view.admin || !this.link.hello || this.link.hello.admin) return; const u = await this.link.request({ op: 'front' }, 1500).catch(() => null); if (!u || !u.ok || !u.admin) return;  // they have moved on to another window since
-    throw Object.assign(new Error('that window runs as administrator, and Windows only lets an administrator control it. To use it there, close Slipstream and start it with “Run as administrator”'), { known: true });
+    throw Object.assign(new Error('that window runs as administrator, and Windows lets no other program control it. That part you would have to do yourself'), { known: true });
   }
   // a: action from the AI or the instant layer. v: the view its numbers refer to.
   async do(a, v = this.view) {
@@ -275,7 +278,7 @@ class Hands {
   openAt(p) { const l = this.windows.filter((w) => isIn(w, p) && (!p.id || !BROWSER.test(w.exe) || (p.front && w.front) || plain(w.title) === p.key)); return l.find((w) => w.front) || l.find((w) => !w.min) || l[0] || null; }
   async find(a) {
     let its = {};  /* the window that it is about: every key says so, and is refused when another one has the keyboard */ const p = a.where, n = (this.jobN = (this.jobN || 0) + 1), go = () => { if (this.jobN !== n) throw Object.assign(new Error('cancelled'), { quiet: true }); }, press = (combo) => this.req({ op: 'keys', combo, repeat: 1 }), put = (combo) => this.req({ op: 'keys', combo: key(combo), repeat: 1, ...its }), fail = (m) => { throw Object.assign(new Error(m), { known: true }); };
-    if (p.kind === 'files' && a.text) { this.opening(); return this.req({ op: 'files', text: a.text }); } if (p.kind === 'page') { await press(key('ctrl+f')); if (!a.text) return { ok: true }; await sleep(140); await this.req({ op: 'type', text: a.text }); return press('enter'); }
+    if (p.kind === 'files' && a.text) { this.opening(); return this.req({ op: 'files', text: a.text }); } if (p.kind === 'page') { const f = await this.focus(); if (f && runs(f.exe, f.title, f.cls, f.lit)) fail('nothing can be looked for in there this way');  /* in a terminal the words would become a command */ await press(key('ctrl+f')); if (!a.text) return { ok: true }; await sleep(140); await this.req({ op: 'type', text: a.text }); return press('enter'); }
     if (p.kind === 'files') p.id = (resolvePlace('file explorer', { apps: this.apps }, 'app') || {}).id;
     await this.refreshWindows(); const w = this.openAt(p), just = this.launched && this.launched.id === (p.id || p.url) && performance.now() - this.launched.t < 15000, fresh = !w;
     if (w) { if (!w.front) await this.req({ op: 'win', what: 'focus', hwnd: w.hwnd }); } else if (!just) { if (!p.id && !p.url) fail('could not find ' + p.name); this.opening(p.id); this.launched = { id: p.id || p.url, t: performance.now() }; await this.start(p.id ? { op: 'launch', app: p.id } : { op: 'open', target: p.url }); }
@@ -289,6 +292,7 @@ class Hands {
       }
     } finally { if (this.jobN === n) await this.busy(true); }
     this.pending = null; this.dirty = true; if (p.kind === 'browser') { if (!a.text) return { ok: true }; await put('ctrl+t'); await sleep(160); await this.req({ op: 'type', text: a.text, ...its }); return put('enter'); }
+    { const f = await this.focus(); if (f && runs(f.exe, f.title, f.cls, f.lit)) fail('nothing can be looked for in there this way'); }
     /* From here on nothing may go to another program. On a computer that is stuck, the one before can come up once more: then this one is brought back, once. */
     let on = null, backs = 0; const still = async (u) => { if (!u || !u.ok || u.hwnd === its.win || isIn(u, p)) return true; if (backs++) return false; await this.refreshWindows(); go(); const q = this.openAt(p); if (q) await this.req({ op: 'win', what: 'focus', hwnd: q.hwnd }); return false; }, sure = async () => { for (let k = 0; k < 12; k++) { go(); if (await still(await this.scan())) return; await sleep(50); } fail(`${p.name} did not stay in front`); };
     const inBox = async () => { for (let k = 0; k < 9; k++) { go(); const u = await this.scan(); if (!(await still(u))) { await sleep(40); continue; } const lit = u && u.ok ? u.els.filter((e) => e.f) : [], f = on = lit.find((e) => /^(?:field|dropdown)$/.test(e.r)) || lit[0] || null; if (f && (LOOKING.test(`${f.n || ''} ${f.v || ''}`) || (box && f.r === box.r && Math.abs(f.x - box.x) < 60 && Math.abs(f.y - box.y) < 40) || (tried && /^(?:field|dropdown)$/.test(f.r) && !WRITING.test(f.n || '')))) return true; await sleep(40); } return false; };

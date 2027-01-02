@@ -6,7 +6,7 @@ const hud = $('#hud'), bar = $('#bar'), pill = $('#pill'), tile = $('#tile'), la
 let mode = null, working = false, task = 0, wordsT = 0; const opt = { words: false }, words = $('#words');
 
 // --- the mark at the top, and the frames that leave the bar while it works
-const orb = new Flight($('#orb'), { w: 280, h: 176, near: [21, 13], far: [150, 94], tile: 54 }), wake = new Flight($('#wake'), { w: 532, h: 140, near: [214, 24], far: [262, 66], n: 3, round: 25, roll: false });
+const orb = new Flight($('#orb'), { w: 280, h: 176, near: [21, 13], far: [150, 94], tile: 54 }), wake = new Flight($('#wake'), { w: 570, h: 140, near: [233, 24], far: [281, 66], n: 3, round: 25, roll: false });
 
 // --- what is going on: under the mark, or in the empty bar
 let labelT = ''; const HINT = say.placeholder;
@@ -125,7 +125,7 @@ function setMode(m) {
   if (m === mode) return; cool(); const was = mode; mode = m; defaults(); clearTimeout(flashT); held = 0; took(0); const show = (e, yes) => { if (yes) { e.hidden = false; e.classList.add('out'); e.getBoundingClientRect(); e.classList.remove('out'); } else if (!e.hidden) { e.classList.add('out'); setTimeout(() => { if (e.classList.contains('out')) e.hidden = true; }, 240); } }; show(hud, m === 'voice'); show(bar, m === 'text'); if (m === 'voice') { labelT = ''; setLabel('Listening'); orb.pulse = 1; } if (m === 'text') { say.value = ''; setTimeout(() => say.focus(), 30); } report(!m);
   words.hidden = true; if (!m) { clearAll(); confirmEl.hidden = true; untick(); A.on = false; agent.hidden = true; setWorking(false); } else if (was) for (const b of shown) b.place(); kick();
 }
-function setWorking(on) { working = on; bar.classList.toggle('busy', on); hud.classList.toggle('busy', on); barHint(); kick(); }
+function setWorking(on) { working = on; stopB.textContent = on ? 'Stop' : 'Close'; stopB.title = on ? 'Stop this' : 'Close (Esc twice)'; bar.classList.toggle('busy', on); hud.classList.toggle('busy', on); barHint(); kick(); }
 /* How long it took is said in the colour for time. */
 const took = (ms) => { for (const e of document.querySelectorAll('.took')) { e.hidden = !ms; if (ms) e.textContent = `${e.parentNode === bar ? 'Done · ' : ''}${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)} s`; } };
 let flashT = 0; function flash(text, ms, done) { clearTimeout(flashT); if (mode === 'voice') setLabel(text); if (done) { orb.pulse = wake.pulse = 1; took(done); kick(); } held = now() + ms; flashT = setTimeout(() => { held = 0; took(0); setLabel(next || (working ? 'Working' : 'Listening')); report(); }, ms); }
@@ -138,7 +138,7 @@ const on = {
 const ov = { on(t, d) { if (on[t]) on[t](d || {}); }, state: () => ({ mode, working, label: labelT, bubbles: shown.map((b) => ({ text: b.text + b.q, x: b.x, y: b.y, w: b.e.offsetWidth, h: b.e.offsetHeight, side: b.near ? b.side.s : null })), marks: marks.length, agent: { x: A.x, y: A.y, on: A.on } }), boxes: () => { const f = (e) => { const r = e.getBoundingClientRect(); return e.hidden ? null : [r.left, r.top, r.width, r.height].map((v) => +v.toFixed(1)); }; return { pill: f(pill), bar: f(bar), orb: f(tile), confirm: f(confirmEl) }; } }; window.ov = ov;
 
 // --- what the person does with it
-stopB.onclick = () => bridge.send('stop'); $('#stop2').onclick = () => bridge.send('stop'); $('#mic').onclick = () => bridge.send('mode', 'voice'); tile.onclick = () => { if (!dragged) bridge.send('mode', 'text'); }; confirmEl.onclick = () => bridge.send('answer', true);
+stopB.onclick = () => bridge.send('stop'); $('#stop2').onclick = () => bridge.send('stop'); $('#close').onclick = () => bridge.send('close'); $('#mic').onclick = () => bridge.send('mode', 'voice'); tile.onclick = () => { if (!dragged) bridge.send('mode', 'text'); }; confirmEl.onclick = () => bridge.send('answer', true);
 say.oninput = () => bridge.send('typing', say.value); say.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const t = say.value; say.value = ''; bridge.send('submit', t); } else if (e.key === 'Escape') { if (say.value) { say.value = ''; bridge.send('typing', ''); } else bridge.send('escape'); } else if (e.key === 'Tab') { e.preventDefault(); bridge.send('answer', true); } }; bar.onmousedown = (e) => { if (e.target !== say && !e.target.closest('button')) { e.preventDefault(); say.focus(); } bridge.send('want-focus'); }; say.onfocus = () => bridge.send('focus', true); say.onblur = () => bridge.send('focus', false);
 addEventListener('mousemove', (e) => { if (drag) move(e); }); addEventListener('resize', () => report());
 let drag = null, dragged = false; for (const h of [tile, pill, bar]) h.addEventListener('pointerdown', (e) => { if (e.target.closest('button,input')) return; const box = h === bar ? bar : hud; drag = { box, x: e.clientX, y: e.clientY, l: box.offsetLeft, t: box.offsetTop }; dragged = false; }); addEventListener('pointerup', () => { if (drag && dragged) bridge.send('moved', { x: drag.box.offsetLeft / innerWidth, y: drag.box.offsetTop / innerHeight }); if (drag) report(true); drag = null; setTimeout(() => { dragged = false; }, 0); });

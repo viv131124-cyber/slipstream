@@ -7,6 +7,8 @@ const MODELS = {
   careful: { id: 'claude-opus-5-6', thinking: { type: 'adaptive' }, effort: 'low', max: 8000, fallback: true },
 };
 
+const HOME = 'https://api.anthropic.com';  // always said out loud: the library would otherwise take the address from a variable that any program can set, and the key would go there
+
 class Ask extends EventEmitter {
   constructor(brain, turn, model, held) { super(); this.brain = brain; this.turn = turn; this.model = model; this.held = held; this.q = []; this.ctl = new AbortController(); this.t = { start: performance.now() }; this.done = false; this.dead = false; const said = turn.content.map((c) => c.text || '').join('').match(/<person>([\s\S]*?)<\/person>/); if (said) brain.quotes = /quot|["“”]|speech mark|inverted comma/i.test(said[1]); this.reader = new LineReader((a) => this.push(a), { quotes: !!brain.quotes }); this.ran = []; }
   push(a) { if (this.dead) return; if (!this.t.line) this.t.line = performance.now(); if (this.held) this.q.push(a); else this.emit('action', a); }
@@ -17,9 +19,9 @@ class Ask extends EventEmitter {
 
 class Brain {
   constructor({ apiKey, baseURL, log = () => {}, models } = {}) {
-    const Anthropic = require('@anthropic-ai/sdk'); const C = Anthropic.default || Anthropic; const opt = { maxRetries: 2, timeout: 60000 };
-    try { const { Agent } = require('undici'); opt.fetchOptions = { dispatcher: new Agent({ keepAliveTimeout: 55000, keepAliveMaxTimeout: 120000, connections: 6, pipelining: 1 }) }; const u = require('undici'); opt.fetch = u.fetch; } catch {}  // keep the connection open between requests: a new one costs a few round trips
-    if (apiKey) opt.apiKey = apiKey; if (baseURL) opt.baseURL = baseURL; this.client = new C(opt); this.models = models || MODELS; this.history = []; this.log = log; this.warmT = 0; this.stats = [];
+    const Anthropic = require('@anthropic-ai/sdk'); const C = Anthropic.default || Anthropic; const opt = { maxRetries: 2, timeout: 60000, logLevel: 'off', baseURL: baseURL || HOME };
+    try { const { Agent } = require('undici'); opt.fetchOptions = { dispatcher: new Agent({ keepAliveTimeout: 55000, keepAliveMaxTimeout: 120000, connections: 6, pipelining: 1, connect: { rejectUnauthorized: true, minVersion: 'TLSv1.2' } }) }; const u = require('undici'); opt.fetch = u.fetch; } catch {}  // keep the connection open between requests: a new one costs a few round trips
+    if (apiKey) opt.apiKey = apiKey; this.client = new C(opt); this.models = models || MODELS; this.history = []; this.log = log; this.warmT = 0; this.stats = [];
   }
   // Opens the connection before it is needed. Listing models is free.
   async warm() { if (performance.now() - this.warmT < 40000) return; this.warmT = performance.now(); try { await this.client.models.retrieve(this.models.quick.id); return true; } catch (e) { this.warmT = 0; return e; } }

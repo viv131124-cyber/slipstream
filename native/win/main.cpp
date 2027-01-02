@@ -128,7 +128,7 @@ static Focus g_focus;
 // --- hands
 static void actRun(Json& j) {
   const std::string& op = j["op"].str(); int id = j["id"].i(); std::string err; double t0 = nowMs(); W w; w.k("ok").v(true); g_sign.clear();
-  bool asks = op == "windows" || op == "typed" || op == "own" || op == "pointer" || op == "front" || op == "boost" || op == "at" || op == "bar"; if (!asks && stopped()) return fail(id, "cancelled"); if (!asks) beforeAct(); if (op == "type" || op == "keys" || op == "click" || op == "scroll" || op == "drag") letGo(); if (op == "type" || op == "keys" || op == "hold") keysToFront();
+  bool asks = op == "windows" || op == "typed" || op == "own" || op == "pointer" || op == "front" || op == "focus" || op == "boost" || op == "at" || op == "bar"; if (!asks && stopped()) return fail(id, "cancelled"); if (!asks) beforeAct(); if (op == "type" || op == "keys" || op == "click" || op == "scroll" || op == "drag") letGo(); if (op == "type" || op == "keys" || op == "hold" || op == "focus") keysToFront();
   double ms = j["ms"].num(0); int x = j["x"].i(), y = j["y"].i(); if ((op == "type" || op == "keys" || op == "hold") && elsewhere((HWND)(intptr_t)(long long)j["win"].num(0))) return fail(id, "another window came to the front before it could be typed");
   if (op == "move") { if (!glide(x, y, ms)) err = "cancelled"; }
   else if (op == "click") {
@@ -154,6 +154,7 @@ static void actRun(Json& j) {
   else if (op == "volume") { double s = j["to"].num(-1), now = 0; bool m = j["mute"].yes(), mt = false; if (j.has("by")) { volume(nullptr, nullptr, now, mt); s = now + j["by"].num(); } if (!volume(j.has("to") || j.has("by") ? &s : nullptr, j.has("mute") ? &m : nullptr, now, mt)) err = "no sound device"; else w.k("now").v(now).k("muted").v(mt); }
   else if (op == "clip") { if (OpenClipboard(nullptr)) { EmptyClipboard(); std::wstring t = u16(j["text"].str()); HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (t.size() + 1) * 2); if (g) { memcpy(GlobalLock(g), t.c_str(), (t.size() + 1) * 2); GlobalUnlock(g); if (!SetClipboardData(CF_UNICODETEXT, g)) GlobalFree(g); } CloseClipboard(); } else err = "the clipboard is busy"; }
   else if (op == "front") { HWND f = frontWindow(); if (f) front(w, f); else err = "no window is open"; }
+  else if (op == "focus") { HWND f = frontWindow(); if (!f) err = "no window is open"; else { front(w, f); HWND k = GetForegroundWindow(); Elem e; bool text = false, page = false; if (k && !isOwn(k) && g_focus.lit(e, text, page)) { W l; l.k("r").v(e.role).k("n").v(e.name).k("text").v(text); if (page) l.k("page").v(true); if (!e.extra.empty()) l.k("e").v(e.extra); w.k("lit").raw(l.done()); } const std::string m = k ? Focus::mainButton(GetAncestor(k, GA_ROOT)) : ""; if (!m.empty()) w.k("main").v(m); } }  // right before something is typed or pressed for the person: what is going to get it?
   else if (op == "at") { Elem e; if (g_focus.at({x, y}, e)) { w.k("r").v(e.role).k("n").v(e.name).k("x").v(e.r.left).k("y").v(e.r.top).k("w").v(e.r.right - e.r.left).k("h").v(e.r.bottom - e.r.top); if (!e.extra.empty()) w.k("e").v(e.extra); } else err = "nothing there"; }
   else if (op == "boost") { for (auto& x : j["pids"].a) { HANDLE p = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)x.i()); if (p) { fullSpeed(p, j["on"].yes()); CloseHandle(p); } } }
   else if (op == "pointer") { POINT p; GetCursorPos(&p); w.k("x").v(p.x).k("y").v(p.y); }
@@ -183,6 +184,7 @@ int main() {
     else if (op == "busy") { bool on = j["on"].yes(); if (on) { g_cancel = false; } g_agentBusy = on; W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "arm") { g_confirmArmed = j["on"].yes(); W w; w.k("ok").v(true); reply(id, w); }
     else if (op == "ping") { W w; w.k("ok").v(true).k("t").v(nowMs()).k("user").v(nowMs() - g_lastUser); reply(id, w); }
+    else if (op == "held") { Key x; const bool down = keyOf(j["key"].str(), x) && (GetAsyncKeyState(x.vk) & 0x8000); W w; w.k("ok").v(true).k("down").v(down); reply(id, w); }  // is this key of our own shortcut still down?
     else if (op == "apps") appsRun(id);
     else if (op == "quit") break;
     else if (op == "shot" || op == "reflex" || op == "watch" || op == "settle" || op == "screen" || op == "color" || op == "peek") g_eye.push(std::move(j));

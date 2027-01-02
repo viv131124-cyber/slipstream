@@ -21,7 +21,7 @@ struct Hooks {
     g_out.json(W().k("ev").v("user").k("kind").v(kind).done());
   }
   static LRESULT CALLBACK mouse(int c, WPARAM w, LPARAM l) {
-    if (c == HC_ACTION) {
+    seenT = GetTickCount(); if (c == HC_ACTION) {
       auto* e = (MSLLHOOKSTRUCT*)l; const int b = button(w); const bool down = w == WM_LBUTTONDOWN || w == WM_RBUTTONDOWN || w == WM_MBUTTONDOWN; if (e->dwExtraInfo == SLIP_MAGIC) { last = e->pt; moved = 0; }
       else if (held && w == WM_MOUSEMOVE) { const double t = nowMs(); if ((held & 1) && t - dragT >= 8) { dragT = t; press("drag", e->pt); } last = e->pt; }  // for everybody else the mouse only moves
       else if (b && !down && (held & b)) { held &= ~b; if (b == 1) press("up", e->pt); return 1; }
@@ -32,7 +32,7 @@ struct Hooks {
     return CallNextHookEx(nullptr, c, w, l);
   }
   static LRESULT CALLBACK key(int c, WPARAM w, LPARAM l) {
-    if (c == HC_ACTION) {
+    seenT = GetTickCount(); if (c == HC_ACTION) {
       auto* e = (KBDLLHOOKSTRUCT*)l;
       if (e->dwExtraInfo != SLIP_MAGIC) {
         bool down = w == WM_KEYDOWN || w == WM_SYSKEYDOWN;
@@ -46,8 +46,16 @@ struct Hooks {
     return CallNextHookEx(nullptr, c, w, l);
   }
   static void CALLBACK front(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD) { noteFront(h); keepOnTop(); }
+  // Windows takes a watcher away without a word when it was too slow a few times: on a computer that was stuck for some seconds, or that has slept. Esc would never arrive again. So once a second its last sign of life is compared with what Windows itself knows about the last input.
+  // Input for a program with administrator rights never arrives here, and that is no reason to begin anew every second: each time in a row it waits longer.
+  static inline Hooks* self = nullptr; static inline DWORD seenT = 0, setT = 0, waitT = 1000;
+  bool set() { if (m) UnhookWindowsHookEx(m); if (k) UnhookWindowsHookEx(k); m = SetWindowsHookExW(WH_MOUSE_LL, mouse, GetModuleHandleW(nullptr), 0); k = SetWindowsHookExW(WH_KEYBOARD_LL, key, GetModuleHandleW(nullptr), 0); setT = GetTickCount(); return m && k; }
+  static void CALLBACK check(HWND, UINT, UINT_PTR, DWORD) {
+    LASTINPUTINFO i{}; i.cbSize = sizeof i; if (!self || !GetLastInputInfo(&i)) return; const DWORD from = (LONG)(seenT - setT) > 0 ? seenT : setT; if ((LONG)(seenT - setT) > 0) waitT = 1000; if ((LONG)(i.dwTime - from) < 700 || GetTickCount() - setT < waitT) return;
+    const bool again = (LONG)(seenT - setT) <= 0; waitT = again ? std::min<DWORD>(60000, waitT * 2) : 1000; self->set(); if (!again) g_out.json(W().k("ev").v("warn").k("what").v("Windows had switched off the watching of the keys: on again").done());
+  }
   void start() {
-    th = std::thread([this] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); tid = GetCurrentThreadId(); m = SetWindowsHookExW(WH_MOUSE_LL, mouse, GetModuleHandleW(nullptr), 0); k = SetWindowsHookExW(WH_KEYBOARD_LL, key, GetModuleHandleW(nullptr), 0); HWINEVENTHOOK fh = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, front, 0, 0, WINEVENT_OUTOFCONTEXT);
+    th = std::thread([this] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); tid = GetCurrentThreadId(); self = this; set(); SetTimer(nullptr, 0, 1000, check); HWINEVENTHOOK fh = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, front, 0, 0, WINEVENT_OUTOFCONTEXT);
       if (!m || !k) g_out.json(W().k("ev").v("warn").k("what").v("input watching is not available").done()); MSG x; while (GetMessageW(&x, nullptr, 0, 0) > 0) { TranslateMessage(&x); DispatchMessageW(&x); } if (fh) UnhookWinEvent(fh); if (m) UnhookWindowsHookEx(m); if (k) UnhookWindowsHookEx(k); });
   }
   void stop() { if (tid) PostThreadMessageW(tid, WM_QUIT, 0, 0); if (th.joinable()) th.join(); }

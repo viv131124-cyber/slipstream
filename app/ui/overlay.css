@@ -14,11 +14,12 @@ html,body{width:100%;height:100%;overflow:hidden;background:transparent;color:va
 #stop:hover,#stop2:hover,#mic:hover{background:var(--amber);border-color:var(--amber);color:var(--ink)}#stop:active,#stop2:active,#mic:active{transform:scale(.96)}
 #words{position:absolute;top:100%;margin-top:7px;width:max-content;max-width:460px;padding:5px 13px;border-radius:10px;background:var(--ink);border:1px solid var(--line);color:var(--muted);font-size:13.5px;line-height:19px;text-align:center;transition:opacity .3s}#words.out{opacity:0}
 /* --- typing */
-#bar{position:absolute;left:50%;top:calc(24px + var(--top,0px));transform:translateX(-50%);width:432px;height:52px;border-radius:999px;display:flex;align-items:center;padding:0 9px 0 12px;gap:9px;background:var(--ink);border:1px solid var(--line);transition:opacity .2s,transform .3s cubic-bezier(.2,1.25,.4,1),border-color .15s}
+#bar{position:absolute;left:50%;top:calc(24px + var(--top,0px));transform:translateX(-50%);width:470px;height:52px;border-radius:999px;display:flex;align-items:center;padding:0 9px 0 12px;gap:9px;background:var(--ink);border:1px solid var(--line);transition:opacity .2s,transform .3s cubic-bezier(.2,1.25,.4,1),border-color .15s}
 #bar:focus-within{border-color:var(--amber)}#bar img{width:28px;height:28px;flex:none;position:relative}
-#wake{position:absolute;left:50%;top:50%;width:532px;height:140px;margin:-70px 0 0 -266px;pointer-events:none;z-index:-1}
+#wake{position:absolute;left:50%;top:50%;width:570px;height:140px;margin:-70px 0 0 -285px;pointer-events:none;z-index:-1}
 #say{flex:1;min-width:0;height:100%;border:0;outline:0;background:none;font:400 17px/50px var(--body);color:var(--paper);caret-color:var(--amber);user-select:text}#say::placeholder{color:var(--muted);opacity:1}
 #bar .site{opacity:1;transition:opacity .12s}#say:not(:placeholder-shown)~.site,#bar.busy .site,#bar:has(.took:not([hidden])) .site{display:none}#stop2{display:none}#bar.busy #stop2{display:block}#bar.busy #mic{display:none}#stop2,#mic{height:32px;padding:0 14px;font-size:13.5px}#bar .took{margin:0 2px 0 0}
+#close{flex:none;width:32px;height:32px;margin-left:-3px;border-radius:50%;display:grid;place-items:center;color:var(--muted);transition:background .12s,color .12s}#close path{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}#close:hover{background:var(--amber);color:var(--ink)}#close:active{transform:scale(.94)}
 /* --- the agent's own pointer, which turns into a square pen while it writes */
 #agent{position:absolute;left:0;top:0;width:0;height:0;will-change:transform;pointer-events:none}#arrowsvg{position:absolute;left:-6px;top:-6px;transform-origin:6px 6px;transition:opacity .12s,scale .12s;scale:1}
 .o{fill:var(--ink);stroke:var(--ink);stroke-width:10.4;stroke-linejoin:round}.k{fill:var(--amber);stroke:var(--amber);stroke-width:5;stroke-linejoin:round}

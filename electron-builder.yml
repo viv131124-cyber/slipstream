@@ -5,8 +5,8 @@ directories: { output: dist, buildResources: assets }
 npmRebuild: false
 afterPack: native/packed.js
 electronLanguages: [en-US]
-# Nobody else can use the program to run scripts of their own: they would have everything that it is allowed to do, like the mouse and the keyboard.
-electronFuses: { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false, onlyLoadAppFromAsar: true }
+# Nobody else can use the program to run scripts of their own: they would have everything that it is allowed to do, like the mouse and the keyboard. And it only starts with our own code in it: a changed app.asar does not run.
+electronFuses: { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false, onlyLoadAppFromAsar: true, enableEmbeddedAsarIntegrityValidation: true, grantFileProtocolExtraPrivileges: false }
 files:
   - app/**
   - package.json

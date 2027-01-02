@@ -2,12 +2,15 @@
 const fs = require('fs'), path = require('path');
 const DEF = { consent: 0, model: 'quick', speed: 'fast', wait: 'normal', custom: '', mic: '', shortcut: 'Control+Shift+Space', start: 'voice', keepFocus: true, showWords: false, login: false, history: true, pos: null, looked: false, build: '', swept: {}, wake: false, names: '', wakeLogin: false };  // wake: starts when its name is said. wakeLogin: that is why it starts with the computer
 const PRICE = { 'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-6': [2, 10], 'claude-opus-5-6': [4, 20] };  // dollars per million tokens
+// Only what fits is taken, from the window and from the file: another program could have written anything into it.
+const ONE = { model: ['quick', 'careful'], speed: ['deliberate', 'balanced', 'fast'], wait: ['short', 'normal', 'long'], start: ['voice', 'text'] }, LONG = { custom: 2000, mic: 300, names: 400, build: 100 }, KEYS = /^(?:(?:Control|Command|CommandOrControl|Super|Alt|Shift)\+){1,4}(?:[A-Za-z0-9]{1,12}|[-;=,./`[\]\\])$/;
+const fits = (k, v) => (!Object.hasOwn(DEF, k) ? false : ONE[k] ? ONE[k].includes(v) : k === 'shortcut' ? typeof v === 'string' && KEYS.test(v) : k === 'pos' ? v === null || (!!v && [v.x, v.y].every(Number.isFinite)) : typeof v === typeof DEF[k] && v !== null && (typeof v !== 'string' || v.length <= LONG[k]) && (typeof v !== 'number' || Number.isFinite(v)));
 class Store {
   // `safe` is what the system offers to every program. `keeper`: on a Mac, the small program that keeps the key through all updates (keeper.js).
-  constructor(dir, safe, keeper = null) { this.dir = dir; this.safe = safe; this.keeper = keeper; this.n = 0; fs.mkdirSync(dir, { recursive: true }); this.s = { ...DEF, ...this.read('settings.json', {}) }; this.h = this.read('history.json', []); this.m = this.read('spend.json', {}); }
+  constructor(dir, safe, keeper = null) { this.dir = dir; this.safe = safe; this.keeper = keeper; this.n = 0; fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); for (const f of ['settings.json', 'history.json', 'spend.json', 'key.bin']) try { fs.chmodSync(path.join(dir, f), 0o600); } catch {}  /* for nobody else on this computer; on Windows the folder itself takes care of that */ this.s = { ...DEF, ...Object.fromEntries(Object.entries(this.read('settings.json', {}) || {}).filter(([k, v]) => fits(k, v))) }; const h = this.read('history.json', []), m = this.read('spend.json', {}); this.h = Array.isArray(h) ? h.filter((e) => e && typeof e === 'object') : []; this.m = m && typeof m === 'object' ? m : {}; }
   read(f, d) { try { return JSON.parse(fs.readFileSync(path.join(this.dir, f), 'utf8')); } catch { return d; } }
-  write(f, v) { const p = path.join(this.dir, f); try { fs.writeFileSync(p + '.tmp', JSON.stringify(v)); fs.renameSync(p + '.tmp', p); } catch {} }
-  set(k, v) { if (!(k in DEF)) return; this.s[k] = v; this.write('settings.json', this.s); }
+  write(f, v) { const p = path.join(this.dir, f); try { fs.writeFileSync(p + '.tmp', JSON.stringify(v), { mode: 0o600 }); fs.renameSync(p + '.tmp', p); } catch {} }
+  set(k, v) { if (!fits(k, v)) return false; this.s[k] = v; this.write('settings.json', this.s); return true; }
   // Is there a key in a file of its own? On a Mac that is how versions before 1.1 kept it, and macOS asks for the password once before it can move to the keeper.
   saved() { return fs.existsSync(path.join(this.dir, 'key.bin')); }
   key() { return this.k || process.env.SLIP_KEY || ''; }
@@ -18,7 +21,7 @@ class Store {
   away() { try { fs.unlinkSync(path.join(this.dir, 'key.bin')); } catch {} }
   async setKey(k) {
     this.n++; this.k = ''; const p = path.join(this.dir, 'key.bin'); if (!k) { this.away(); if (this.keeper) await this.keeper.del(); return true; } if (this.keeper && (await this.keeper.put(k))) { this.away(); this.k = k; return true; }
-    try { if (!(await this.safe.isAsyncEncryptionAvailable())) return false; fs.writeFileSync(p, await this.safe.encryptStringAsync(k)); } catch { return false; } this.k = k; return true;
+    try { if (!(await this.safe.isAsyncEncryptionAvailable())) return false; fs.writeFileSync(p, await this.safe.encryptStringAsync(k), { mode: 0o600 }); } catch { return false; } this.k = k; return true;
   }
   spent(r) { const p = PRICE[r.model]; if (!p) return; const d = new Date(), m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; const c = ((r.in || 0) * p[0] + (r.wrote || 0) * p[0] * 1.25 + (r.cached || 0) * p[0] * 0.1 + (r.out || 0) * p[1]) / 1e6; this.m[m] = (this.m[m] || 0) + c; clearTimeout(this.mt); this.mt = setTimeout(() => this.flush(), 1500); }
   month() { const d = new Date(); return this.m[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`] || 0; }
@@ -28,4 +31,4 @@ class Store {
   forget() { this.h = []; this.write('history.json', []); }
 }
 const CONSENT = 2;  // the version of the notice "Before you start": raised when more is sent than before
-module.exports = { Store, CONSENT };
+module.exports = { Store, CONSENT, fits };

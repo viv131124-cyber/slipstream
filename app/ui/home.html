@@ -13,6 +13,7 @@
   <nav><button data-t="ready" class="on">Ready check</button><button data-t="set">Settings</button><button data-t="past">History</button></nav>
   <section id="ready">
     <div class="row" id="r-help"><i></i><div><b>Control of this <u>PC</u></b><span></span></div><button class="mini" hidden></button></div>
+    <div class="row" id="r-short" hidden><i></i><div><b>Shortcut</b><span></span></div><button class="mini" hidden></button></div>
     <div class="row" id="r-see" hidden><i></i><div><b>Your screen</b><span></span></div><button class="mini" hidden></button></div>
     <div class="row" id="r-ear"><i></i><div><b>Listening</b><span></span></div></div>
     <div class="row" id="r-mic"><i></i><div><b>Microphone</b><span></span></div><select id="micsel" aria-label="Microphone"></select><button class="mini" hidden></button></div>
@@ -39,8 +40,8 @@
   <section id="past" hidden><div id="spend"></div><div id="list"></div><button id="forget" class="mini">Clear history</button></section>
 </main>
 <div id="first" hidden><div><p class="eye">Before you start</p><h2>Four things to know</h2><ol>
-  <li><b>It sees your screen.</b> While a session is on, pictures of your screen and the names of your apps and open windows go to Claude (Anthropic) so it can decide what to do. Close anything private first.</li>
-  <li><b>Your voice stays here.</b> Speech is turned into text on this <u>PC</u>. Only the words are sent.</li>
+  <li><b>It sees your screen.</b> For everything beyond simple commands, Claude (Anthropic) gets pictures of your screen, the names and the text of what is on it, and the names of your apps and open windows. Close anything private first.</li>
+  <li><b>Your voice stays here.</b> Speech is turned into text on this <u>PC</u>. Only the words are sent, with your last few requests and what you write under “About you”.</li>
   <li><b>It can get things wrong.</b> It asks before it sends, pays or deletes, and it never types passwords or card numbers. Still, keep an eye on it.</li>
-  <li><b>You always win.</b> Move the mouse, say “stop”, or press Esc twice, and it stops at once.</li></ol><button id="agree" class="big">I understand</button></div></div>
+  <li><b>You always win.</b> Move the mouse, say “stop”, or press Esc twice, and it stops at once. Esc twice also closes it.</li></ol><button id="agree" class="big">I understand</button></div></div>
 <script src="flight.js"></script><script src="home.js"></script></body></html>
