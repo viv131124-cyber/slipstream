@@ -79,9 +79,10 @@ inline void closeStart() {
 }
 inline bool toFront(HWND h) {
   if (!IsWindow(h)) return false; if (GetForegroundWindow() != h) landed(); if (IsIconic(h)) ShowWindow(h, SW_RESTORE); if (GetForegroundWindow() == h) return true; if (!isStart(h)) closeStart();
-  DWORD me = GetCurrentThreadId(), fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), th = GetWindowThreadProcessId(h, nullptr); bool a = fg && fg != me && AttachThreadInput(me, fg, TRUE), b = th && th != me && th != fg && AttachThreadInput(me, th, TRUE);
-  BringWindowToTop(h); SetForegroundWindow(h); if (a) AttachThreadInput(me, fg, FALSE); if (b) AttachThreadInput(me, th, FALSE);
-  if (GetForegroundWindow() != h) { INPUT i[2]{}; i[0].type = i[1].type = INPUT_KEYBOARD; i[0].ki.wVk = i[1].ki.wVk = VK_LMENU; i[1].ki.dwFlags = KEYEVENTF_KEYUP; i[0].ki.dwExtraInfo = i[1].ki.dwExtraInfo = SLIP_MAGIC; SendInput(1, &i[0], sizeof(INPUT)); SetForegroundWindow(h); SendInput(1, &i[1], sizeof(INPUT)); }  // Windows allows it while Alt is down
+  static const bool hard = GetEnvironmentVariableW(L"SLIP_HARD", nullptr, 0) > 0;  // for the tests: as if Windows had refused the first way
+  DWORD me = GetCurrentThreadId(), fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), th = GetWindowThreadProcessId(h, nullptr); if (!hard) { bool a = fg && fg != me && AttachThreadInput(me, fg, TRUE), b = th && th != me && th != fg && AttachThreadInput(me, th, TRUE);
+  BringWindowToTop(h); SetForegroundWindow(h); if (a) AttachThreadInput(me, fg, FALSE); if (b) AttachThreadInput(me, th, FALSE); }
+  if (GetForegroundWindow() != h) { INPUT i[2]{}; i[0].type = i[1].type = INPUT_KEYBOARD; i[0].ki.wVk = i[1].ki.wVk = VK_LMENU; i[1].ki.dwFlags = KEYEVENTF_KEYUP; i[0].ki.dwExtraInfo = i[1].ki.dwExtraInfo = SLIP_MAGIC; SendInput(1, &i[0], sizeof(INPUT)); SetForegroundWindow(h); nobodysKey(); SendInput(1, &i[1], sizeof(INPUT)); }  // Windows allows it while Alt is down
   for (int k = 0; k < 20 && GetForegroundWindow() != h; k++) Sleep(5); return GetForegroundWindow() == h;
 }
 // Our typing bar and the keyboard. Electron has a switch for this ("focusable"), but turning that off also hands the keyboard to the next window in Windows' own order, and behind our layer that is the taskbar: what is typed next opens the Start menu.
@@ -104,7 +105,6 @@ inline int noteTops(HWND front) {
   Tops t; t.front = front; EnumWindows([](HWND h, LPARAM p) -> BOOL { if (IsWindowVisible(h) && !IsIconic(h)) ((Tops*)p)->v.push_back(h); return TRUE; }, (LPARAM)&t);
   std::lock_guard<std::mutex> l(g_topsM); t.n = ++g_topsN; g_tops.push_back(std::move(t)); while (g_tops.size() > 120) g_tops.pop_front(); return g_topsN;
 }
-inline DWORD pidOf(HWND h) { DWORD p = 0; GetWindowThreadProcessId(h, &p); return p; }
 // Is it a part of that window: its own menu, list or dialog? A second window of the same program is another window. Apps from the Store live in a frame that belongs to another program.
 inline bool belongs(HWND h, HWND to) {
   if (h == to) return true; for (HWND o = GetWindow(h, GW_OWNER); o; o = GetWindow(o, GW_OWNER)) if (o == to || GetAncestor(o, GA_ROOT) == to) return true; if (isStart(h) && isStart(to)) return true;

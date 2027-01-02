@@ -85,6 +85,8 @@ struct Held {  // presses keys now and always lets go of them, even when cancell
   explicit Held(const std::string& combo) { for (auto& n : splitKeys(combo)) { Key x; if (!keyOf(n, x)) { ok = false; bad = n; return; } k.push_back(x); } if (k.size() == 1 && k[0].shift) k.insert(k.begin(), Key{VK_LSHIFT, false}); for (auto& x : k) sendKey(x, false); }
   ~Held() { if (ok) for (size_t i = k.size(); i--;) sendKey(k[i], true); }
 };
+// Alt that is pressed and let go with nothing in between opens the menu of the program in front, and the letters that come next pick something in there instead of being written. A key in between that belongs to nobody prevents that.
+inline void nobodysKey() { INPUT i[2]{}; for (int k = 0; k < 2; k++) { i[k].type = INPUT_KEYBOARD; i[k].ki.wVk = 0xE8; i[k].ki.dwFlags = k ? KEYEVENTF_KEYUP : 0; i[k].ki.dwExtraInfo = SLIP_MAGIC; } SendInput(2, i, sizeof(INPUT)); }
 // The person may still be holding down the keys of our own shortcut: letters typed into that would turn into commands. A key that seems to be stuck is waited for only once.
 inline void letGo() {
   static bool stuck = false; auto held = [] { for (int k : {VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN}) if (GetAsyncKeyState(k) & 0x8000) return true; return false; };

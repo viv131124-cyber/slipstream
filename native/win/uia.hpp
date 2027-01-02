@@ -105,6 +105,7 @@ struct Uia {
   bool passwordAt(POINT p) { Com<IUIAutomationElement> f; if (!ok || FAILED(a->ElementFromPoint(p, f.out())) || !f) return false; BOOL pw = FALSE; f->get_CurrentIsPassword(&pw); return pw; }
 };
 
+inline DWORD pidOf(HWND h) { DWORD p = 0; GetWindowThreadProcessId(h, &p); return p; }
 // Is the keyboard in a password box? Typing is refused there. This has a reader of its own, so that typing never waits for a long scan of the screen to finish.
 struct Focus {
   Com<IUIAutomation> a;
@@ -166,12 +167,13 @@ struct Focus {
   }
   // A program that has just been opened shows its window before it can take any text. Waits for that, so that the first letters are not lost; programs that never say so get them after `most` ms.
   // The Notepad of Windows 11 can need several seconds when it is started for the very first time on a PC, and until then the keyboard is on a button of its toolbar: letters would be lost there, and the space bar would press it. So the keyboard is put into the large field for text as soon as there is one, and Notepad, which always has one, is waited for longer.
-  // Says how long it took, and whether it had to help.
-  std::pair<double, bool> ready(double most) {
-    const double t0 = nowMs(); double look = most / 2, end = most; bool helped = false; while (!stopped() && !writable()) {
-      const double t = nowMs() - t0; if (t >= look) { look = t + 300; wchar_t c[32] = L""; GetClassNameW(GetForegroundWindow(), c, 32); if (!wcscmp(c, L"Notepad")) end = 10000; if (onKnob() && intoEditor()) { if (!helped) end = std::max(end, t + 1000); helped = true; } if (nowMs() - t0 >= end) break; }
+  // Says how long it took, whether it had to help, and whether another program has come to the front of Notepad meanwhile: then the words are not for that one.
+  struct Ready { double ms; bool helped, gone; };
+  Ready ready(double most) {
+    const double t0 = nowMs(); double look = most / 2, end = most; bool helped = false; HWND pad = nullptr; while (!stopped() && !writable()) {
+      const double t = nowMs() - t0; if (t >= look) { look = t + 300; wchar_t c[32] = L""; HWND fg = GetForegroundWindow(); GetClassNameW(fg, c, 32); if (!wcscmp(c, L"Notepad")) { end = 10000; pad = fg; } if (onKnob() && intoEditor()) { if (!helped) end = std::max(end, t + 1000); helped = true; } if (nowMs() - t0 >= end) break; }
       waitMs(20);
-    } return {nowMs() - t0, helped};
+    } HWND fg = GetForegroundWindow(); return {nowMs() - t0, helped, pad && fg && !isOwn(fg) && pidOf(fg) != pidOf(pad)};
   }
   // What is at this point? The innermost thing there may only be the words on a button, so it looks at what is around it too.
   bool at(POINT p, Elem& o) {
