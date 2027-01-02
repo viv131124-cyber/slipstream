@@ -1,7 +1,7 @@
 // The AI answers in short action lines. This reads them while they are still being written, so that each one runs the moment it is complete;
 // long text is typed as it arrives instead of waiting for the end of the line. It forgives untidy writing (numbering, brackets, remarks) as long as there is one clear meaning, and it never guesses.
 const { number } = require('./words'); const { combos } = require('./keys'); const { MAC } = require('./os');
-const HEX = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i; const COLORS = { red: '#ff3b4e', green: '#30d158', blue: '#2f7bff', yellow: '#ffd60a', orange: '#ff9f0a', purple: '#af52ff', pink: '#ff5fa2', black: '#0b0b0f', white: '#ffffff', gray: '#8e8e93', grey: '#8e8e93', cyan: '#32d7ff', teal: '#1fc8b8', brown: '#a2845e' };
+const HEX = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i; const COLORS = { __proto__: null, red: '#ff3b4e', green: '#30d158', blue: '#2f7bff', yellow: '#ffd60a', orange: '#ff9f0a', purple: '#af52ff', pink: '#ff5fa2', black: '#0b0b0f', white: '#ffffff', gray: '#8e8e93', grey: '#8e8e93', cyan: '#32d7ff', teal: '#1fc8b8', brown: '#a2845e' };
 const color = (s) => { if (!s) return null; const t = s.trim().toLowerCase(); if (COLORS[t]) return COLORS[t]; const m = t.match(HEX); return m ? '#' + m.slice(1).join('') : null; };
 const unesc = (s) => s.replace(/\\(n|t|\\)/g, (_, c) => (c === 'n' ? '\n' : c === 't' ? '\t' : '\\'));
 const V = '(?:double|right|middle|triple)?click|hover|type|write|fill|keys?|press|hold|scroll|drag|open|search|window|volume|whenever|wait|zoom|look|done|say|ask|confirm|title|point|circle|tick|cross|note|style|clear|hard';
@@ -63,7 +63,7 @@ function action(v, r, raw, s) {
     case 'confirm': return { op: 'confirm', text: raw.trim().replace(/^to\s+/i, '') };
     case 'title': return { op: 'title', text: (bare(raw) ?? raw).trim().replace(/[."]+$/, '').slice(0, 42) };
     case 'point': case 'circle': case 'tick': case 'cross': case 'note': { w = raw.trim().match(/^[[(]?(\d{1,4}\s*,\s*\d{1,4}\s*,\s*\d{1,4}\s*,\s*\d{1,4})[\])]?(?:\s+([\s\S]*))?$/); if (w && v === 'circle') return { op: 'draw', kind: v, at: { box: box(w[1]) }, text: w[2] || '' }; t = target(raw); if (!t || (v === 'note' && !t.rest.trim())) return bad(v + ' needs a place' + (v === 'note' ? ' and text' : '')); const x = t.rest.replace(/^\s*[:–—-]\s+|^:/, '').trim(); return { op: 'draw', kind: v, at: t.a, text: unesc(bare(x) ?? x) }; }
-    case 'style': { const o = {}; for (const [, k, val] of r.matchAll(/(text|bubble|size|arrow)\s*[=:]?\s*(\S+)/gi)) { if (k.toLowerCase() === 'size') { const n = { small: 0.75, normal: 1, big: 1.5, large: 1.5, huge: 2.4, way: 3 }[val.toLowerCase()] || parseFloat(val); if (n) o.size = Math.max(0.5, Math.min(5, n)); } else { const c = color(val); if (c) o[k.toLowerCase()] = c; } } return { op: 'style', ...o }; }
+    case 'style': { const o = {}; for (const [, k, val] of r.matchAll(/(text|bubble|size|arrow)\s*[=:]?\s*(\S+)/gi)) { if (k.toLowerCase() === 'size') { const n = { __proto__: null, small: 0.75, normal: 1, big: 1.5, large: 1.5, huge: 2.4, way: 3 }[val.toLowerCase()] || parseFloat(val); if (n) o.size = Math.max(0.5, Math.min(5, n)); } else { const c = color(val); if (c) o[k.toLowerCase()] = c; } } return { op: 'style', ...o }; }
     case 'clear': return /^(?:all|everything|(?:the |your |my )?(?:screen|drawings?|words))?\W*$/i.test(r) ? { op: 'clear' } : { op: 'aside', text: s };
     case 'hard': return /^\W*$/.test(r) ? { op: 'hard' } : { op: 'aside', text: s };
   }

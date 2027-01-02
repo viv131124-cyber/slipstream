@@ -59,7 +59,7 @@ const FAST = `
 
 If a request needs careful thought (long plans, tricky calculations, many steps you cannot see your way through), reply with only the word hard.`;
 
-const ROLE = { splitbutton: 'button', other: 'thing', custom: 'thing' };
+const ROLE = { __proto__: null, splitbutton: 'button', other: 'thing', custom: 'thing' };
 // The list of things on screen, in picture coordinates, as short as it can be.
 // The taskbar (on a Mac the menu bar and the Dock) comes last in the list. Its places are kept free: on a full page nothing would be left of it otherwise.
 function listThings(els, map, max = 190) {

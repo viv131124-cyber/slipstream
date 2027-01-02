@@ -10,7 +10,7 @@ const OPEN_END = /(?:\b(?:and|then|or|but|to|the|a|an|of|for|with|in|on|at|from|
 const CLOSED = /\b(?:(?:say|says|said|think|do|did|even|hope|or|not|guess|believe) so|(?:log|sign|zoom|plug|fill|check|come|go|turn (?:it|this|that|them)|switch it|carry|move|keep|hold|hang) (?:me )?(?:in|on)|(?:do|like|close|open|delete|remove|undo|stop|with|than|after|before|see|show me|read|send|click|save|fix|change|copy|play|about) that)$/i;
 
 // The second reading of a very short phrase (see carrier.js): what it means when it is one of these words and nothing else. The other spellings are how the word is often misheard on its own.
-const SHORT = {}; const heardAs = (w, l, play, weak) => { for (const x of l.split(' ')) SHORT[x] = { w, play, weak }; };
+const SHORT = { __proto__: null }; const heardAs = (w, l, play, weak) => { for (const x of l.split(' ')) SHORT[x] = { w, play, weak }; };
 heardAs('up', 'up'); heardAs('left', 'left lift lived laughed'); heardAs('down', 'down'); heardAs('right', 'right write'); heardAs('stop', 'stop stomp'); heardAs('undo', 'undo undue'); heardAs('redo', 'redo'); heardAs('down', 'don dont dumb dum dawn done', true); heardAs('right', 'ride rides rite', true); heardAs('left', 'lif lefty', true); heardAs('up', 'ub', true);
 // In a game only, and only when the word is over: these could also begin a sentence. Measured with test/bench/arrows.js.
 heardAs('left', 'life lifes lifest lifestyle lev lef leff laff laugh lad led lead lent land less live list last', true, true); heardAs('up', 'of', true, true); heardAs('down', 'stone', true, true);

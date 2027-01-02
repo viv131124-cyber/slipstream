@@ -3,7 +3,8 @@
 ; So it is the one in the folder for programs that asks for these rights, and once it has them it goes on in a folder that only administrators and Windows itself can open.
 ; The one that the person has started, with no more rights than they have themselves, waits for it. What lies in their own folders is deleted by this one, when the other one asks for it: with the rights of an administrator nothing is touched there.
 ; They find each other by names that Windows keeps as long as a program holds them. Whoever imitates one of these names gets nothing that they could not do anyway: the settings of that person are deleted with the rights of that person.
-!define SLIP_WORK "slipstream-uninstall" ; the one with the rights of an administrator is at work
+!define SLIP_WORK "slipstream-uninstall" ; the one with the rights of an administrator still needs the other one
+Var slipWork
 !define SLIP_HERE "slipstream-aside" ; its copy has begun
 !define SLIP_ASK "slipstream-ask-" ; and some or all: it asks for the part that belongs to the person
 
@@ -90,7 +91,8 @@ FunctionEnd
 !macro customUnInit
   ${if} $installMode == "all"
   ${andIfNot} ${isUpdated} ; then the newer installer waits for this very process
-    System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${SLIP_WORK}") p'
+    System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${SLIP_WORK}") p.s'
+    Pop $slipWork
     ${if} $EXEDIR == $INSTDIR
       Call un.slipAside
     ${else}
@@ -107,6 +109,7 @@ FunctionEnd
       ${StdUtils.ExecShellAsUser} $R1 "$INSTDIR\${UNINSTALL_FILENAME}" "open" "$R0 /again"
       ${if} $R1 == "ok"
       ${orIf} $R1 == "fallback"
+        SetErrorLevel 0
         Quit
       ${endIf}
     ${endIf}
@@ -139,6 +142,7 @@ Function un.slipAside
             ${endIf}
             Sleep 100
           ${next}
+          SetErrorLevel 0 ; all is well, it only goes on elsewhere
           Quit
         ${endIf}
       ${endIf}

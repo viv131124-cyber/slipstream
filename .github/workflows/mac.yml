@@ -20,7 +20,7 @@ jobs:
     steps:
       - id: split
         env:
-          PARTS: ${{ inputs.parts || '[{"os":"macos-latest","what":"helper"},{"os":"macos-latest","what":"app-1"},{"os":"macos-latest","what":"app-2"},{"os":"macos-latest","what":"app-3"},{"os":"macos-latest","what":"dmg"},{"os":"macos-15","what":"helper"}]' }}
+          PARTS: ${{ inputs.parts || '[{"os":"macos-latest","what":"helper"},{"os":"macos-latest","what":"app-1"},{"os":"macos-latest","what":"app-2"},{"os":"macos-latest","what":"app-3"},{"os":"macos-latest","what":"dmg"},{"os":"macos-latest","what":"traffic"},{"os":"macos-15","what":"helper"}]' }}
         run: |
           echo "app=$(jq -c '[.[] | select(.what | test("^(app|ear|lab)"))]' <<< "$PARTS")" >> "$GITHUB_OUTPUT"
           echo "other=$(jq -c '[.[] | select(.what | test("^(app|ear|lab)") | not)]' <<< "$PARTS")" >> "$GITHUB_OUTPUT"
@@ -78,23 +78,33 @@ jobs:
           mkdir -p setup; get() { f=$1; list=$(curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30") || return 1
             read -r url size <<< "$(echo "$list" | python3 -c "import json,sys; a=[x for r in json.load(sys.stdin) if r['name']=='Test build' for x in r['assets'] if x['name']==sys.argv[1] and x['state']=='uploaded'][0]; print(a['url'], a['size'])" "$f" 2>/dev/null)"; [ -n "$url" ] || return 1
             curl -sSL --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -o "setup/$f" "$url" || return 1; [ "$(stat -f %z "setup/$f")" = "$size" ]; }
-          case $WHAT in older) more=Slipstream-Old-Mac.dmg;; key) more=Slipstream-Old-100.dmg;; selfupdate) more='Slipstream-Before.dmg update.json';; selfupdate100) more='Slipstream-Old-100.dmg update.json';; *) more='';; esac
-          for n in Slipstream.dmg $more; do for i in $(seq 1 20); do get $n && break; [ $i = 20 ] && { echo 'the disk image could not be fetched'; exit 1; }; echo 'it is just being replaced, trying again'; sleep 15; done; echo "$n: $(stat -f %z setup/$n) bytes"; done
+          case $WHAT in older) more=Slipstream-Old-Mac.dmg;; key) more=Slipstream-Old-100.dmg;; key110) more=Slipstream-Old-110.dmg;; selfupdate) more='Slipstream-Before.dmg update.json';; selfupdate100) more='Slipstream-Old-100.dmg update.json';; selfupdate110) more='Slipstream-Old-110.dmg update.json';; *) more='';; esac
+          # permit.json: signed, for these machines only and for one day. Without it the finished program takes no orders from a test.
+          for n in Slipstream.dmg permit.json $more; do for i in $(seq 1 20); do get $n && break; [ $i = 20 ] && { echo 'the disk image could not be fetched'; exit 1; }; echo 'it is just being replaced, trying again'; sleep 15; done; echo "$n: $(stat -f %z setup/$n) bytes"; done
       - name: The disk image
         if: matrix.what == 'dmg'
         run: node test/mac/dmg.js setup/Slipstream.dmg
       - name: The disk image, opened by somebody who has an earlier version
         if: matrix.what == 'older'
         run: node test/mac/dmg.js setup/Slipstream.dmg setup/Slipstream-Old-Mac.dmg
+      - name: What goes over the network, and where to
+        if: matrix.what == 'traffic'
+        run: node test/mac/traffic.js setup/Slipstream.dmg
       - name: The saved key of version 1.0.0
         if: matrix.what == 'key'
         run: node test/mac/key.js setup/Slipstream.dmg setup/Slipstream-Old-100.dmg
+      - name: The saved key of version 1.1.0
+        if: matrix.what == 'key110'
+        run: node test/mac/key.js setup/Slipstream.dmg setup/Slipstream-Old-110.dmg
       - name: It gets a new version by itself
         if: matrix.what == 'selfupdate'
         run: node test/mac/selfupdate.js setup/Slipstream-Before.dmg setup
       - name: Version 1.0.0 gets this one by itself
         if: matrix.what == 'selfupdate100'
         run: node test/mac/selfupdate.js setup/Slipstream-Old-100.dmg setup
+      - name: Version 1.1.0 gets this one by itself
+        if: matrix.what == 'selfupdate110'
+        run: node test/mac/selfupdate.js setup/Slipstream-Old-110.dmg setup
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with: { name: 'result-${{ matrix.what }}-${{ matrix.os }}', path: out, retention-days: 5 }

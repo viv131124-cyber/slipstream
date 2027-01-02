@@ -2,7 +2,7 @@
 const { named, own, inFront, isIn } = require('./where'); const { APPS, OWN, HOLDS } = require('./places'); const { MAC } = require('./os');
 
 const DET = "(?:(?:my|our|some|the|all|any|a|an|old|older|recent|new|latest|those|these|that|this|of) )*", CONN = "(?:from|with|to|about|by|called|named|titled|saying|that says?|that said|containing|mentioning|regarding|of|for|where|on)";
-const NOUNS = {
+const NOUNS = { __proto__: null,
   messages: ['(?:(?:text|chat|direct|voice|group) )?(?:messages|chats|conversations)|texts|convos|dms', '(?:(?:text|voice|group|direct) )?message|(?:group )?chat(?! gpt)|conversation|convo|dm|voice note'],
   mail: ['e-?mails|e mails|mails?|inbox', 'e-?mail'], files: ['files|folders', 'file|folder|document'], music: ['songs|music|playlists|tracks|albums|podcasts', 'song|track|album|playlist|podcast'],
 };

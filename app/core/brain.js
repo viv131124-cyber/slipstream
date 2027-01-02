@@ -2,7 +2,7 @@
 const { EventEmitter } = require('events'); const { LineReader } = require('./lines'); const { SYSTEM, FAST } = require('./prompt');
 
 // Thinking is off on the quick model, because it has to answer in well under a second; the careful model always thinks, so its effort is kept low.
-const MODELS = {
+const MODELS = { __proto__: null,
   quick: { id: 'claude-haiku-5-5', thinking: { type: 'disabled' }, effort: 'low', max: 1500, fast: true },
   careful: { id: 'claude-opus-5-6', thinking: { type: 'adaptive' }, effort: 'low', max: 8000, fallback: true },
 };
@@ -21,10 +21,10 @@ class Brain {
   constructor({ apiKey, baseURL, log = () => {}, models } = {}) {
     const Anthropic = require('@anthropic-ai/sdk'); const C = Anthropic.default || Anthropic; const opt = { maxRetries: 2, timeout: 60000, logLevel: 'off', baseURL: baseURL || HOME };
     try { const { Agent } = require('undici'); opt.fetchOptions = { dispatcher: new Agent({ keepAliveTimeout: 55000, keepAliveMaxTimeout: 120000, connections: 6, pipelining: 1, connect: { rejectUnauthorized: true, minVersion: 'TLSv1.2' } }) }; const u = require('undici'); opt.fetch = u.fetch; } catch {}  // keep the connection open between requests: a new one costs a few round trips
-    if (apiKey) opt.apiKey = apiKey; this.client = new C(opt); this.models = models || MODELS; this.history = []; this.log = log; this.warmT = 0; this.stats = [];
+    if (apiKey) opt.apiKey = apiKey; this.client = new C(opt); this.models = models || MODELS; this.history = []; this.log = log; this.warmT = -Infinity; this.stats = [];
   }
   // Opens the connection before it is needed. Listing models is free.
-  async warm() { if (performance.now() - this.warmT < 40000) return; this.warmT = performance.now(); try { await this.client.models.retrieve(this.models.quick.id); return true; } catch (e) { this.warmT = 0; return e; } }
+  async warm() { if (performance.now() - this.warmT < 40000) return; this.warmT = performance.now(); try { await this.client.models.retrieve(this.models.quick.id); return true; } catch (e) { this.warmT = -Infinity; return e; } }
   async check() { try { await this.client.models.retrieve(this.models.quick.id); return { ok: true }; } catch (e) { return { ok: false, ...explain(e) }; } }
 
   ask({ text, image, model = 'quick', held = false, zoom }) {
@@ -42,7 +42,7 @@ class Brain {
         if (a.dead) break; wake((this.patience || 15000) * (m.fast ? 2 : 8)); if (e.type === 'message_start') { a.t.open = performance.now(); usage = { ...e.message.usage }; } else if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') { if (!a.t.first) a.t.first = performance.now(); a.reader.push(e.delta.text); } else if (e.type === 'message_delta') { stop = e.delta.stop_reason; Object.assign(usage, e.usage); }
       }
       clearTimeout(dog); if (a.dead) return; if (late || !stop) throw new Error('the connection broke off'); a.t.end = performance.now(); if (stop === 'refusal') return a.finish('fail', { kind: 'refused', say: 'I can’t help with that one.' }); a.reader.end(); a.usage = usage; this.note(a, m, usage); a.finish('end', { stop });
-    } catch (e) { clearTimeout(dog); if (a.dead) return; if (late) { this.warmT = 0; this.log('ai error', 'no answer'); return a.finish('fail', { kind: 'net', say: 'Claude is not answering. Simple commands still work.' }); } if (e.name === 'AbortError' || /abort/i.test(e.name || '')) return; this.log('ai error', e.status || '', String(e.message).slice(0, 200)); a.finish('fail', explain(e)); }
+    } catch (e) { clearTimeout(dog); if (a.dead) return; if (late) { this.warmT = -Infinity; this.log('ai error', 'no answer'); return a.finish('fail', { kind: 'net', say: 'Claude is not answering. Simple commands still work.' }); } if (e.name === 'AbortError' || /abort/i.test(e.name || '')) return; this.log('ai error', e.status || '', String(e.message).slice(0, 200)); a.finish('fail', explain(e)); }
   }
   note(a, m, u) { const t = a.t; const r = { model: m.id, open: Math.round((t.open || 0) - t.start), first: Math.round((t.first || t.end) - t.start), line: Math.round((t.line || t.end) - t.start), total: Math.round(t.end - t.start), in: u.input_tokens, cached: u.cache_read_input_tokens, wrote: u.cache_creation_input_tokens, out: u.output_tokens }; this.stats.push(r); if (this.stats.length > 200) this.stats.shift(); this.log('ai', JSON.stringify(r)); }
 

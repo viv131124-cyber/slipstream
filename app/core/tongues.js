@@ -2,7 +2,7 @@
 // Everything is compared without accents and in small letters. Languages that write without spaces are looked for anywhere in the name, all others as whole words at its beginning.
 const fold = (s) => String(s || '').normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().replace(/ı/g, 'i').replace(/ł/g, 'l').replace(/ø/g, 'o').replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/[’‘`´]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
 
-const WORDS = {
+const WORDS = { __proto__: null,
   money: ['kaufen|jetzt kaufen|sofort kaufen|bezahlen|jetzt bezahlen|zahlen|zahlungspflichtig|kostenpflichtig|bestellen|jetzt bestellen|bestellung|zur kasse|überweisen|überweisung|abonnieren|spenden|jetzt buchen|buchung|verkaufen', 'acheter|achat|payer|paiement|commander|passer (?:la |ma )?commande|valider (?:la |ma )?commande|virement|virer|s\'abonner|faire un don|réserver|vendre',
     'comprar|comprar ahora|pagar|realizar (?:el )?pedido|hacer (?:el )?pedido|tramitar pedido|transferir|suscribirse|suscribirme|donar|reservar|vender', 'acquista|acquistare|compra|compra ora|paga|paga ora|ordina|effettua (?:l\')?ordine|invia ordine|conferma ordine|bonifico|abbonati|dona|prenota|vendi', 'finalizar (?:a )?compra|finalizar pedido|fazer pedido|assinar agora|doar',
     'kopen|nu kopen|betalen|nu betalen|bestelling|afrekenen|overmaken|abonneren|doneren|nu boeken|verkopen', 'kup|kup teraz|kupuję|zapłać|zamów|złóż zamówienie|przelew|przelej|subskrybuj|zarezerwuj', 'satın al|hemen al|öde|ödeme yap|siparişi? (?:ver|tamamla|onayla)|havale|para gönder|abone ol|bağış yap|rezervasyon yap',
@@ -20,7 +20,7 @@ const WORDS = {
   cancel: ['abbrechen|nein|nicht jetzt|annuler|non|cancelar|no|ahora no|annulla|não|annuleren|nee|anuluj|nie|iptal|vazgeç|hayır|отмена|отменить|нет|إلغاء|لا|रद्द करें|नहीं'],
   yes: ['ja|weiter|bestätigen|fortfahren|oui|continuer|confirmer|sí|si|continuar|confirmar|sim|conferma|continua|procedi|bevestigen|doorgaan|tak|potwierdź|kontynuuj|dalej|evet|onayla|devam|tamam|да|подтвердить|продолжить|ок|نعم|تأكيد|متابعة|حسنًا|हां|पुष्टि करें|जारी रखें'],
 };
-const SIGNS = {
+const SIGNS = { __proto__: null,
   money: '购买|立即购买|支付|付款|下单|提交订单|转账|订阅|捐款|預訂|预订|購買|結帳|结账|下單|送出訂單|轉帳|訂閱|出售|購入|購入する|今すぐ買う|注文を確定|注文する|支払|振込|送金|予約を確定|定期購読|구매|결제|주문|송금|이체|구독|후원|예약하기', destroy: '删除|刪除|清空|清除|格式化|重置|卸载|解除安裝|不保存|不儲存|替换|覆盖|取代|注销|削除|消去|初期化|フォーマット|リセット|アンインストール|ゴミ箱を空|保存しない|置き換え|上書き|解約|삭제|지우기|포맷|초기화|제거|비우기|저장 안 함|바꾸기|덮어쓰기|탈퇴',
   send: '发送|發送|傳送|送出|发布|發佈|發布|分享|共享|回复|回覆|转发|轉寄|提交|送信|投稿|返信|共有|転送|提出|보내기|전송|게시|답장|공유|전달|제출', trust: '允许|允許|仍要运行|仍要執行|仍要打开|仍然下载|同意|接受|安装|安裝|启用|啟用|停用|禁用|关闭保护|信任|许可|許可|実行する|同意する|承諾|インストール|有効に|無効に|信頼|허용|실행|동의|수락|설치|사용 안 함|사용 설정|신뢰', cancel: '取消|否|キャンセル|いいえ|취소|아니요', yes: '确定|確定|确认|確認|继续|繼續|はい|続行|확인|계속|예',
 };

@@ -22,7 +22,7 @@ jobs:
     steps:
       - id: split
         env:
-          PARTS: ${{ inputs.parts || '[{"os":"windows-latest","what":"helper"},{"os":"windows-latest","what":"app-1"},{"os":"windows-latest","what":"app-2"},{"os":"windows-latest","what":"app-3"},{"os":"windows-latest","what":"installer"},{"os":"windows-latest","what":"everyone"},{"os":"windows-11-arm","what":"helper"},{"os":"windows-11-arm","what":"installer"},{"os":"windows-11-arm","what":"everyone"},{"os":"windows-11-arm","what":"app-1"},{"os":"windows-11-arm","what":"app-2"},{"os":"windows-11-arm","what":"app-3"},{"os":"windows-latest","what":"uac"},{"os":"windows-11-arm","what":"uac"}]' }}
+          PARTS: ${{ inputs.parts || '[{"os":"windows-latest","what":"helper"},{"os":"windows-latest","what":"app-1"},{"os":"windows-latest","what":"app-2"},{"os":"windows-latest","what":"app-3"},{"os":"windows-latest","what":"installer"},{"os":"windows-latest","what":"everyone"},{"os":"windows-11-arm","what":"helper"},{"os":"windows-11-arm","what":"installer"},{"os":"windows-11-arm","what":"everyone"},{"os":"windows-11-arm","what":"app-1"},{"os":"windows-11-arm","what":"app-2"},{"os":"windows-11-arm","what":"app-3"},{"os":"windows-latest","what":"uac"},{"os":"windows-11-arm","what":"uac"},{"os":"windows-latest","what":"traffic"}]' }}
         run: |
           echo "app=$(jq -c '[.[] | select(.what | test("^(app|ear|lab)"))]' <<< "$PARTS")" >> "$GITHUB_OUTPUT"
           echo "other=$(jq -c '[.[] | select(.what | test("^(app|ear|lab)") | not)]' <<< "$PARTS")" >> "$GITHUB_OUTPUT"
@@ -72,8 +72,8 @@ jobs:
           New-Item -ItemType Directory -Force setup | Out-Null
           $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
           $there = (Invoke-RestMethod -Headers $h "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" | ForEach-Object { $_ } | Where-Object name -eq 'Test build' | Select-Object -First 1).assets
-          $what = $env:WHAT; $get = [ordered]@{}; if ($what.StartsWith('uac')) { $get['small.zip'] = ($what -eq 'uacold' ? 'Slipstream-Small-Old.zip' : 'Slipstream-Small.zip') } else { $get['Slipstream-Setup.exe'] = ($what -eq 'look' ? 'Slipstream-Look.exe' : 'Slipstream-Setup.exe') }
-          if ($what.StartsWith('selfupdate')) { $get['before.exe'] = ($what.StartsWith('selfupdate100') ? 'Slipstream-Old-100.exe' : 'Slipstream-Before.exe'); $get['update.json'] = 'update.json' }  # the same program with a lower number, and what the release page says about the new one
+          $what = $env:WHAT; $get = [ordered]@{}; if ($what.StartsWith('uac')) { $get['small.zip'] = ($what -eq 'uacold' ? 'Slipstream-Small-Old.zip' : 'Slipstream-Small.zip') } else { $get['Slipstream-Setup.exe'] = ($what -eq 'look' ? 'Slipstream-Look.exe' : 'Slipstream-Setup.exe'); $get['permit.json'] = 'permit.json' }  # permit.json: signed, for these machines only and for one day. Without it the finished program takes no orders from a test.
+          if ($what.StartsWith('selfupdate')) { $get['before.exe'] = ($what -match '^selfupdate(1\d\d)' ? "Slipstream-Old-$($matches[1]).exe" : 'Slipstream-Before.exe'); $get['update.json'] = 'update.json' }  # the same program with a lower number, and what the release page says about the new one
           if ($what.StartsWith('update')) { $old = $what.Split('-')[1]; $get['older.exe'] = ($old -eq 'Same' ? 'Slipstream-Setup.exe' : "Slipstream-Old-$old.exe") }  # only there while an update is being tested
           foreach ($to in $get.Keys) {
             $asset = $there | Where-Object name -eq $get[$to]
@@ -118,11 +118,14 @@ jobs:
         shell: pwsh
         run: |
           $p = $env:WHAT.Split('-'); node test/win/update.js setup/older.exe setup/Slipstream-Setup.exe $p[2] $p[3] "$($p[4])"
-      - name: It gets a new version by itself  # selfupdate-<it is for: me or all>[-held], selfupdate100-... starts from version 1.0.0
+      - name: It gets a new version by itself  # selfupdate-<it is for: me or all>[-held], selfupdate100-... and selfupdate110-... start from versions 1.0.0 and 1.1.0
         if: startsWith(matrix.what, 'selfupdate')
         shell: pwsh
         run: |
           $p = $env:WHAT.Split('-'); node test/win/selfupdate.js setup/before.exe setup $p[1] "$($p[2])"
+      - name: What goes over the network, and where to
+        if: matrix.what == 'traffic'
+        run: node test/win/traffic.js setup/Slipstream-Setup.exe
       - name: The saved key after a hard end
         if: matrix.what == 'key'
         run: node test/win/key.js setup/Slipstream-Setup.exe

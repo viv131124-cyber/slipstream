@@ -489,6 +489,12 @@
     ${if} $installMode == "all"
       SetShellVarContext all
     ${endIf}
+    ; The one that waits may go now. It has to: it runs from the very file that is deleted next.
+    ${if} $slipWork != ""
+      Push $slipWork
+      System::Call 'kernel32::CloseHandle(p s)'
+      StrCpy $slipWork ""
+    ${endIf}
   ${endIf}
 !macroend
 !ifdef BUILD_UNINSTALLER
