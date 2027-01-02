@@ -1,4 +1,5 @@
-# A window that calls itself Notepad and never gets a box for text: the real one is like that for some seconds when it is started for the very first time on a PC. Told to (message 0x8000), it brings another window to the front; Windows allows that only to the program that is in front.
+param([string]$Class = 'Notepad')
+# A window that calls itself Notepad (or anything else) and never gets a box for text: the real one is like that for some seconds when it is started for the very first time on a PC. Told to (message 0x8000), it brings another window to the front; Windows allows that only to the program that is in front.
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
 public static class Blank {
@@ -14,7 +15,7 @@ public static class Blank {
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   static IntPtr Said(IntPtr h, uint m, IntPtr w, IntPtr l) { if (m == 0x8000) { SetForegroundWindow(w); return IntPtr.Zero; } return DefWindowProcW(h, m, w, l); }
   static Proc p = Said;
-  public static void Run() { var c = new C { proc = p, brush = (IntPtr)6, name = "Notepad" }; RegisterClassW(ref c); var h = CreateWindowExW(0, "Notepad", "blank notepad", 0x10CF0000, 260, 160, 700, 500, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); SetForegroundWindow(h); M m; while (GetMessageW(out m, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessageW(ref m); } }
+  public static void Run(string n) { var c = new C { proc = p, brush = (IntPtr)6, name = n }; RegisterClassW(ref c); var h = CreateWindowExW(0, n, "blank " + n.ToLower(), 0x10CF0000, 260, 160, 700, 500, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); SetForegroundWindow(h); M m; while (GetMessageW(out m, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessageW(ref m); } }
 }
 '@
-[Blank]::Run()
+[Blank]::Run($Class)

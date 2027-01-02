@@ -39,14 +39,16 @@ const { execFile, execFileSync } = require('child_process'); const path = requir
       const s = await stray(ask, { late }); try { const t = performance.now(), r = await ask({ op: 'type', text: 'hello big world', cps: 0, ready: 1800 }, 30000), ms = Math.round(performance.now() - t); await sleep(400); const a = await s.state(), said = `${what}: ${ms} ms${r.helped ? ', helped' : ''}`; must(a.clicks === 0, `the button was pressed: ${said}, ${JSON.stringify(a)}`); must(late === -2 ? ms < 3200 : a.text === 'hello big world', `${said}, and in its box is ${JSON.stringify(a)}: ${JSON.stringify(r)}`); l.push(said); } finally { await s.close(); }
     } return l.join('; ');
   }, 200000);
-  await test('what is meant for Notepad does not go into another window that comes up while Notepad gets ready', async () => {
-    const s = await stray(ask, {}), p = require('child_process').spawn('powershell', ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'blank.ps1')], { stdio: 'ignore' });
-    try {
-      const w = await bring(ask, /^blank notepad$/, 60000); must(w, 'the window did not come'); await me.run(`if (-not ('P.M' -as [type])) { Add-Type -Name M -Namespace P -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);' }`, 60000); await ask({ op: 'win', what: 'focus', hwnd: w.hwnd }); await sleep(500);
-      const typing = link.request({ op: 'type', text: 'hello world', cps: 0, ready: 1800 }, 20000); await sleep(2600); await me.run(`[void][P.M]::PostMessageW([IntPtr]${w.hwnd}, 0x8000, [IntPtr]${s.hwnd}, [IntPtr]::Zero)`); const r = await typing; await sleep(400); const f = await front(), t = (await s.state()).text;
-      must(f && f.hwnd === s.hwnd, 'the other window did not come up: ' + JSON.stringify(f)); must(!r.ok && /another window came to the front/.test(r.err), 'the helper says: ' + JSON.stringify(r).slice(0, 200) + `; in the other window: “${t}”`); must(!t, 'it was typed into the other window: ' + t); return `nothing was typed; it says “${r.err}”`;
-    } finally { p.kill(); await s.close(); }
-  }, 120000);
+  await test('what is meant for one program does not go into another window that comes up while it gets ready', async () => {
+    const s = await stray(ask, {}), said = []; await me.run(`if (-not ('P.M' -as [type])) { Add-Type -Name M -Namespace P -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);' }`, 60000);
+    try { for (const [name, after, say] of [['Notepad', 2600, /another window came up before that program was ready/], ['Blank', 1000, /another window came to the front before it could be typed/]]) {
+      const p = require('child_process').spawn('powershell', ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'blank.ps1'), '-Class', name], { stdio: 'ignore' }); try {
+        const w = await bring(ask, new RegExp(`^blank ${name.toLowerCase()}$`), 60000); must(w, `the window did not come (${name})`); await ask({ op: 'win', what: 'focus', hwnd: w.hwnd }); await sleep(500);
+        const typing = link.request({ op: 'type', text: 'hello world', cps: 0, ready: 1800, win: w.hwnd }, 20000); await sleep(after); await me.run(`[void][P.M]::PostMessageW([IntPtr]${w.hwnd}, 0x8000, [IntPtr]${s.hwnd}, [IntPtr]::Zero)`); const r = await typing; await sleep(400); const f = await front(), t = (await s.state()).text;
+        must(f && f.hwnd === s.hwnd, `the other window did not come up (${name}): ` + JSON.stringify(f)); must(!r.ok && say.test(r.err), `${name}: the helper says: ` + JSON.stringify(r).slice(0, 200) + `; in the other window: “${t}”`); must(!t, `${name}: it was typed into the other window: ` + t); said.push(`${name}: “${r.err}”`);
+      } finally { p.kill(); await sleep(300); } } return 'nothing was typed; ' + said.join('; ');
+    } finally { await s.close(); }
+  }, 150000);
   await test('the shortcut: every press counts, and counts once', async () => {
     const hot = [], on = () => hot.push(1), n = async (f) => { hot.length = 0; await f(); await sleep(350); return hot.length; }, want = (k, l = link) => l.request({ op: 'hotkey', keys: k, app: process.pid }), its = ['ctrl', 'shift', 'space']; link.on('hotkey', on); try {
       must((await want('Control+Shift+Space')).ok && (await want('Control+Shift+Space')).ok, 'it is not ours'); const a = await n(() => me.chord(1200, ...its)), b = await n(() => me.burst(2, 1, false, ...its)), c = await n(() => me.burst(5, 15, true, ...its)), d = await n(() => me.keys('ctrl', 'space')); must(a === 1 && b === 2 && c === 5 && d === 0, `held for 1.2 s: ${a}; twice: ${b}; five times with Ctrl and Shift held: ${c}; another one: ${d}`);
